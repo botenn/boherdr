@@ -1,0 +1,514 @@
+// Changed from Herdr app 0.1.21's defaults/mods/files/main.js (Apache 2.0). See README.md.
+// A lazy file browser for the focused pane's folder, with bounded read-only previews.
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState, TextView, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, checking, nextCommand } from "herdr";
+import { isTable } from "./csv.js";
+import { tableView, dragColumn } from "./table.js";
+
+// The panels share data in one VM, but their host tasks belong to separate copies.
+const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+
+async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
+  const repo = JSON.stringify([on, root]), now = Date.now();
+  for (const [key, scan] of scans) {
+    if (scan.pollAt <= now || (!scan.pollAt && scan.task.is_done())) scans.delete(key);
+  }
+  while (current()) {
+    let scan = scans.get(repo);
+    const pending = scan && !scan.pollAt && !scan.task.is_done();
+    const reusable = scan?.status?.code === 0 && Date.now() < scan.pollAt
+      && (scan.started >= after || (!urgent && Date.now() < scan.watchAt));
+    if (!reusable && (!pending || (visiting && scan.started !== undefined && scan.started < after))) {
+      if (!allowInactive && window()?.active === false) return null;
+      const next = {};
+      next.task = cx.spawn(async cx => {
+        await cx.sleep(25); // Let both listeners for a watch batch join before starting Git.
+        if (!allowInactive && window()?.active === false) return;
+        next.started = Date.now();
+        try {
+          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: root, on });
+        } catch (error) {
+          next.error = error;
+        } finally {
+          const finished = Date.now(), duration = finished - next.started;
+          const delay = duration < 500 ? 0 : Math.min(60000, 5 * duration);
+          next.watchAt = finished + delay;
+          next.pollAt = finished + Math.max(10000, delay);
+          if (next.status?.code !== 0 && scans.get(repo) === next) scans.delete(repo);
+        }
+      });
+      scans.set(repo, next);
+      scan = next;
+    }
+    // Resume through our own host task, so another copy's close cannot cancel our follow-up work.
+    while (current() && !scan.pollAt && !scan.task.is_done()) await cx.sleep(50);
+    if (!current()) return null;
+    if (!scan.pollAt) continue; // The scanning copy closed or reloaded.
+    return scan;
+  }
+  return null;
+}
+
+function location() {
+  const space = spaces().find(s => s.active), f = focused();
+  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
+  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+}
+const key = () => JSON.stringify(location());
+const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+// A file opened from a terminal link (link.js) outside the shown folder keeps its absolute path.
+const absolute = path => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
+const PER_FOLDER = 500, TOTAL = 5000;
+// exec returns at most 8 MiB of output: the most of a CSV or TSV file that is loaded.
+const TABLE_BYTES = 8 * 1024 * 1024;
+
+// A file's text, as { text, partial }. CSV and TSV files may be over readTextFile's 1 MiB; past
+// TABLE_BYTES only the first part is read, up to its last whole line.
+async function fileText(tab) {
+  const on = tab.on || undefined;
+  if (!isTable(tab.name)) return { text: await readTextFile(tab.full, { on }) };
+  const size = await exec("sh", ["-c", 'wc -c < "$1"', "files", tab.full], { on }).catch(() => null);
+  const bytes = size?.code === 0 ? Number(size.stdout.trim()) : 0;
+  if (!(bytes > 1024 * 1024)) return { text: await readTextFile(tab.full, { on }) };
+  const r = await exec("head", ["-c", String(TABLE_BYTES - 1024), "--", tab.full], { on });
+  if (r.code !== 0) throw new Error(r.stderr);
+  const partial = bytes > TABLE_BYTES - 1024;
+  return { text: partial ? r.stdout.slice(0, r.stdout.lastIndexOf("\n") + 1) : r.stdout, partial };
+}
+
+async function directory(path, on) {
+  const windowsDirectory = async () => {
+    // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
+    // Links keep directory attributes even when dangling; check their target.
+    // Other reparse points (OneDrive's folders) have no LinkType and are folders.
+    // PowerShell reads curly single quotes as quotes too, so they're doubled like '.
+    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p) @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) | ConvertTo-Json -Compress } '" + path.replace(/['‘’‚‛]/g, "$&$&") + "'"], { on });
+    if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+    const result = JSON.parse(r.stdout || "[]");
+    return Array.isArray(result) ? result : [result];
+  };
+  if (!on && window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
+  const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
+  let r;
+  try { r = await exec("sh", ["-c", script, "files", path], { on }); }
+  catch (e) {
+    if (on && String(e).includes("cannot start sh: program not found")) return windowsDirectory();
+    throw e;
+  }
+  if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+  const fields = r.stdout.split("\0"), out = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d" });
+  return out;
+}
+
+export default class Files extends View {
+  init(_props, cx) {
+    this.saved = new Map();
+    // Share of the panel below the header that the tree takes while a preview is open.
+    const split = Number(localStorage.getItem("split"));
+    this.split = split >= 0.15 && split <= 0.85 ? split : 0.5;
+    this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    // Open files, as tabs over the preview. They stay open when the tree follows another folder.
+    this.tabs = []; this.active = null;
+    // The tree's scroll position, for the folder line under the header (crumbFolder).
+    this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = "";
+    // Scrolling does not re-render a mod, so look at the position a few times a second.
+    cx.timer.every(150, cx => { if (window()?.visible !== false && this.crumbFolder() !== this.crumb) cx.notify(); });
+    this.refresh(cx);
+    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    if (checking()) return;
+    try {
+      const kept = JSON.parse(localStorage.getItem("tabs") || "null");
+      this.restoring = true;
+      for (const f of kept?.files ?? []) this.open(f.full, f.on ?? null, cx);
+      if (this.tabs.some(tab => tab.id === kept?.active)) this.active = kept.active;
+    } catch {}
+    this.restoring = false;
+    this.remember();
+    // keys.json "mod:files-split": { "ctrl-s": "files-split.save" }
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); cx.notify(); } });
+  }
+
+  refreshIfDue(cx) {
+    const active = window()?.active !== false, context = this.context;
+    const refocused = active && this.windowActive === false;
+    this.windowActive = active;
+    if (!context) return;
+    if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
+    if (!active || this.loading) return;
+    const now = Date.now();
+    if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
+  }
+
+  watch(root, context, cx) {
+    if (context.on || context.watch?.root === root) return;
+    context.watch?.pending?.cancel();
+    const watch = { root };
+    context.watch = watch;
+    cx.spawn(async cx => {
+      try {
+        while (this.context === context && context.watch === watch) {
+          watch.pending = watchFolder(root);
+          const paths = await watch.pending;
+          if (paths.length && context.watch === watch && this.current(context)) {
+            context.dirtyAt = Date.now() + 1;
+            this.refreshIfDue(cx);
+          }
+        }
+      } catch {
+        if (context.watch === watch) context.watch = null;
+      }
+    });
+  }
+
+  current(context) {
+    return this.context === context && key() === context.key;
+  }
+
+  async loadFolder(path, context) {
+    const { on, cwd: root } = context;
+    const entries = await directory(path ? under(root, path) : root, on);
+    if (!this.current(context) || (path && !this.folders.has(path))) return;
+    const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
+    this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
+    if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
+  }
+
+  refresh(cx) {
+    const { cwd, on } = location(), next = key();
+    const visiting = next !== this.context?.key;
+    if (visiting) {
+      if (this.context) {
+        this.saved.set(this.context.key, { folders: this.folders });
+        this.context.watch?.pending?.cancel();
+      }
+      const saved = this.saved.get(next);
+      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.pending = new Set(); this.marks = {}; this.error = null; this.limited = false;
+      this.loading = false;
+    }
+    const context = this.context;
+    const now = Date.now();
+    if (!cwd) {
+      context.catchUp = false;
+      context.dirtyAt = 0;
+      context.pollAt = now + 10000;
+      return;
+    }
+    if (this.loading) return;
+    if (context.catchUp && !context.dirtyAt) context.dirtyAt = now + 1;
+    const request = {
+      after: visiting ? now + 1 : context.dirtyAt || (context.lastStatus ?? -1) + 1,
+      visiting,
+      urgent: visiting || context.catchUp,
+      allowInactive: visiting,
+    };
+    context.catchUp = false;
+    context.pollAt = context.watchAt = now + 10000;
+    this.loading = true;
+    this.limited = false;
+    cx.spawn(async cx => {
+      try {
+        this.watch(cwd, context, cx);
+        const dirtyAtListing = context.dirtyAt;
+        for (const path of ["", ...this.folders]) {
+          if (!this.current(context)) return;
+          await this.loadFolder(path, context);
+        }
+        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
+        if (!this.current(context)) return;
+        const marks = {};
+        let covered = dirtyAtListing;
+        if (top?.code === 0) {
+          const root = top.stdout.trim();
+          const scan = await repoStatus(root, on, request, cx, () => this.context === context);
+          if (!scan || !this.current(context)) return;
+          const { status, started, pollAt, watchAt } = scan;
+          context.lastStatus = started;
+          context.pollAt = pollAt;
+          context.watchAt = watchAt;
+          covered = Math.min(dirtyAtListing, started);
+          if (request.urgent && request.after > started) context.catchUp = true;
+          if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
+            const xy = entry.slice(0, 2);
+            marks[under(root, entry.slice(3))] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+          }
+        } else {
+          context.watchAt = Date.now();
+        }
+        if (!this.current(context)) return;
+        if (context.dirtyAt <= covered) context.dirtyAt = 0;
+        this.marks = marks; this.error = null;
+      } catch (e) { if (this.current(context)) this.error = String(e); }
+      finally {
+        if (this.context === context) this.loading = false;
+        cx.notify();
+      }
+    });
+  }
+
+  toggle(path, cx) {
+    if (this.folders.has(path)) {
+      for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
+        this.folders.delete(folder);
+        this.entries.delete(folder);
+      }
+    } else {
+      this.folders.add(path);
+      if (!this.entries.has(path) && !this.pending.has(path)) {
+        const context = this.context;
+        this.pending.add(path);
+        cx.spawn(async cx => {
+          try { await this.loadFolder(path, context); }
+          catch (e) { if (this.current(context)) this.error = String(e); }
+          finally { if (this.context === context) this.pending.delete(path); cx.notify(); }
+        });
+      }
+    }
+    cx.notify();
+  }
+
+  tab() { return this.tabs.find(tab => tab.id === this.active) ?? null; }
+
+  remember() {
+    if (checking() || this.restoring) return;
+    localStorage.setItem("tabs", JSON.stringify({ active: this.active, files: this.tabs.map(tab => ({ full: tab.full, on: tab.on })) }));
+    // For the find-file mod: the last files shown, newest first, then open tabs not shown since.
+    const ids = new Set(), recent = [], old = shared("files-split.recent") ?? [];
+    for (const file of [...[this.tab()].filter(Boolean), ...old, ...this.tabs]) {
+      const { full, on = null } = file, id = JSON.stringify([on, full]);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      const open = this.tabs.some(tab => tab.id === id);
+      if (open || recent.length < 30) recent.push({ full, on, open });
+    }
+    if (JSON.stringify(recent) !== JSON.stringify(old)) setShared("files-split.recent", recent);
+  }
+
+  // A file clicked in the tree.
+  show(path, cx) { this.open(under(this.root, path), this.on ?? null, cx); }
+
+  // Shows the file's tab, opening one if it has none. A tab without unsaved edits re-reads its file.
+  open(full, on, cx) {
+    const id = JSON.stringify([on, full]);
+    let tab = this.tabs.find(tab => tab.id === id);
+    if (!tab) { tab = { id, full, on, name: full.split(/[\\/]/).pop(), state: null, saved: null, dirty: false, error: null }; this.tabs.push(tab); }
+    this.active = id;
+    for (const other of this.tabs) other.confirm = false;
+    this.remember();
+    if (!tab.dirty && !tab.loading) this.load(tab, cx);
+    cx.notify();
+  }
+
+  load(tab, cx) {
+    tab.loading = true;
+    cx.spawn(async cx => {
+      try {
+        const { text, partial = false } = await fileText(tab);
+        if (!this.tabs.includes(tab) || tab.dirty) return;
+        tab.error = null;
+        if (text === null) tab.error = "This file is no longer available";
+        else if (text.includes("\0")) tab.error = "Binary file · no text preview";
+        if (tab.error) { tab.state?.release(); tab.state = null; return; }
+        tab.partial = partial;
+        if (tab.state && text === (tab.raw ?? tab.saved)) return;
+        // Only whole local files can be written back.
+        tab.truncated = text.length > 400000;
+        tab.readonly = Boolean(tab.on) || tab.truncated;
+        const value = tab.truncated ? text.slice(0, 400000) + "\n… (file truncated)" : text;
+        tab.saved = value;
+        // The table shows everything loaded; the source view is cut at the same length as any file.
+        tab.raw = tab.truncated && isTable(tab.name) ? text : null;
+        if (isTable(tab.name)) tab.rowScroll ??= VirtualListScrollHandle.new();
+        if (tab.state) { tab.state.set_value(value); return; }
+        const t = theme(), ext = tab.name.includes(".") ? tab.name.split(".").pop() : "txt";
+        tab.state = EditorState.new({ language: LANG[ext] ?? ext, readonly: tab.readonly, value,
+          syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        tab.state.on("change", (_e, cx) => {
+          const dirty = !tab.readonly && tab.state.value() !== tab.saved;
+          if (dirty !== tab.dirty) { tab.dirty = dirty; tab.confirm = false; cx.notify(); }
+        });
+      } catch { if (!tab.state) tab.error = "Cannot preview this file (binary, too large, or unreadable)"; }
+      finally { tab.loading = false; cx.notify(); }
+    });
+  }
+
+  save(tab, cx) {
+    if (!tab?.state || !tab.dirty || tab.readonly || tab.saving) return;
+    const value = tab.state.value();
+    tab.saving = true;
+    cx.spawn(async cx => {
+      try {
+        // Refused when the file on disk is no longer what was opened or last saved.
+        await writeTextFile(tab.full, value, tab.saved);
+        tab.saved = value;
+        tab.dirty = tab.state.value() !== value;
+      } catch (e) {
+        notify({ title: `${tab.name} was not saved`, body: /stale|match|changed/i.test(String(e)) ? "The file changed on disk after it was opened. Copy your edits, close the tab and open the file again." : String(e), level: "error" });
+      } finally { tab.saving = false; cx.notify(); }
+    });
+  }
+
+  // Closing a tab with unsaved edits takes a second click.
+  close(tab, cx) {
+    if (tab.dirty && !tab.confirm) { tab.confirm = true; cx.notify(); return; }
+    const at = this.tabs.indexOf(tab);
+    this.tabs.splice(at, 1);
+    tab.state?.release(); tab.rowScroll?.release();
+    if (this.active === tab.id) this.active = (this.tabs[at] ?? this.tabs[at - 1])?.id ?? null;
+    this.remember();
+    cx.notify();
+  }
+
+  tabStrip(t, tab) {
+    return h_flex().id("files-tabs").flex_1().min_w(0).h_full().gap(2).items_center().overflow_x_scroll().children(this.tabs.map((item, i) => {
+      const on = item === tab;
+      return h_flex().id(`files-tab-${i}`).h(22).pl(8).pr(4).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).tooltip(item.full)
+        .on_click((_e, cx) => this.open(item.full, item.on, cx))
+        .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); this.close(item, cx); })
+        .when(item.dirty, el => el.child(div().size(6).flex_none().rounded_full().bg(t.working)))
+        .child(div().max_w(160).truncate().child(item.name))
+        .child(div().id(`files-tab-close-${i}`).px(3).flex_none().rounded(4).text_color(item.confirm ? t.blocked : t.dim)
+          .hover(s => s.bg(t.hover).text_color(item.confirm ? t.blocked : t.foreground)).tooltip(item.dirty ? "Unsaved edits: click twice to discard" : "Close")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.close(item, cx); })
+          .child(item.confirm ? "discard?" : "×"));
+    }));
+  }
+
+  // The folder that the tree's top visible row is in, as a tree path ("" at the top level).
+  // Every row is 28 px high, under the list's 6 px padding.
+  crumbFolder() {
+    if (!this.rowPaths.length) return "";
+    const at = Math.floor((this.scroll.offset().y - 6 + 14) / 28);
+    const path = this.rowPaths[Math.min(Math.max(at, 0), this.rowPaths.length - 1)];
+    return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  }
+
+  rows(prefix, depth, out, t) {
+    if (out.length >= TOTAL || depth > 40) return out;
+    for (const entry of this.entries.get(prefix) ?? []) {
+      if (out.length >= TOTAL) break;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
+      this.rowPaths.push(path);
+      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(!entry.dir && this.shown === under(this.root, path), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .on_mouse_down("right", (_e, cx) => {
+          const absolute = under(this.root, path);
+          cx.stop_propagation(); cx.write_to_clipboard(absolute);
+          notify({ title: "Path copied", body: absolute, timeout: 2000 });
+        })
+        .child(entry.dir ? svg(`mods/files-split/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+        .child(svg(`mods/files-split/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).truncate().child(entry.name))
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+    }
+    return out;
+  }
+
+  render(cx) {
+    if (key() !== this.context?.key) this.refresh(cx);
+    else this.refreshIfDue(cx);
+    // A file link clicked in a terminal (link.js) or a file picked in find-file: open it once, in a tab.
+    const link = shared("files-split.open");
+    if (link?.path && link.at !== this.linked) {
+      this.linked = link.at;
+      // The value is persisted: an older one is a click from before a restart or a reload.
+      if (Date.now() - link.at < 10000) this.open(link.path, link.on ?? null, cx);
+    }
+    const t = theme();
+    const tab = this.tab();
+    // The tree marks the shown file when it is in this folder, on this machine.
+    this.shown = tab && (tab.on ?? null) === (this.on ?? null) ? tab.full : null;
+    const font = tab?.state ? settings() : null;
+    const bare = props()?.bare === true;
+    const header = bare ? 32 : 42, zoom = settings()?.zoom || 1;
+    // With Pane gaps on, the tree and the preview are two cards that far apart, like split panes.
+    const gap = tab ? Number(layoutOptions()?.pane_gaps) || 0 : 0;
+    // Markdown files preview rendered unless the bar's MD toggle was turned off (remembered).
+    const md = Boolean(tab?.state) && /\.(md|markdown)$/i.test(tab.name);
+    const rendered = localStorage.getItem("md") !== "source";
+    // CSV and TSV files show as a table unless the bar's Table toggle was turned off (remembered).
+    const csv = Boolean(tab?.state) && isTable(tab.name), asTable = csv && localStorage.getItem("table") !== "source";
+    this.rowPaths = [];
+    const rows = this.rows("", 0, [], t);
+    const crumb = this.crumb = this.crumbFolder();
+    // The whole path, dropping folders from the left when the panel is too narrow for it.
+    const parts = crumb ? crumb.split("/") : [], room = Math.max(12, Math.floor(((this.width || 368 * zoom) / zoom - 28) / 6.6));
+    let crumbText = parts.join(" / ");
+    for (let cut = 1; crumbText.length > room && cut < parts.length; cut++) crumbText = "… / " + parts.slice(cut).join(" / ");
+    const endDrag = () => { if (this.drag) { this.drag = false; localStorage.setItem("split", String(this.split)); } };
+    const treeHeight = tab && this.height ? Math.round(this.split * (this.height / zoom - header)) : null;
+    return v_flex().id("files").size_full()
+      .on_size_change((size, cx) => { this.height = size.height; this.width = size.width; cx.notify(); })
+      .on_window_mouse_move((e, cx) => {
+        if (dragColumn(this, e)) { cx.notify(); return; }
+        if (!this.drag) return;
+        if (e.pressed_button !== "left") { endDrag(); cx.notify(); return; }
+        if (!e.local_position || !this.height) return;
+        const top = header * zoom;
+        this.split = Math.min(0.85, Math.max(0.15, (e.local_position.y - top) / (this.height - top)));
+        cx.notify();
+      })
+      .on_window_mouse_up("left", (_e, cx) => { this.columnDrag = null; if (this.drag) { endDrag(); cx.notify(); } }).min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+      .when(gap > 0, el => el.bg(t.chrome))
+      .child(v_flex().id("files-top").min_h(0).overflow_hidden()
+        .when(treeHeight === null, el => el.flex_1()).when(treeHeight !== null, el => el.h(header + treeHeight).flex_none())
+        .when(gap > 0, el => el.bg(t.background).rounded_b(11))
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+        .when(bare, el => el.text_size(12.5))
+        .when(!bare, el => el.border_b(1).border_color(t.border))
+        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? ""))
+        .child(div().id("files-find").p(4).flex_none().rounded(5).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Find a file (Ctrl+P)").on_click(() => run("mod.open", { name: "find-file" }))
+          .child(svg("mods/workspace-chrome/search.svg").size(14).text_color(t.muted))))
+      .when(Boolean(this.root), el => el.child(h_flex().id("files-crumb").h(22).flex_none().px(14).items_center().text_size(11.5).text_color(t.muted)
+        .when(Boolean(crumb), el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).tooltip(`${crumb} · click to scroll to this folder`)
+          .on_click((_e, cx) => { this.scroll.scroll_to_item(this.rowPaths.indexOf(crumb)); cx.notify(); }))
+        .child(div().min_w(0).truncate().child(crumbText))))
+      .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(rows)
+        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+      // The preview sits below the tree; drag the handle between them to resize.
+      .when(Boolean(tab), el => el.child(div().id("files-split-handle").h(gap || 5).flex_none().cursor_row_resize()
+        .when(gap === 0, el => el.border_t(1).border_color(this.drag ? t.accent : t.border).hover(s => s.border_color(t.accent)))
+        .when(gap > 0, el => el.bg(this.drag ? t.accent : t.chrome).hover(s => s.bg(t.accent)))
+        .on_mouse_down("left", (_e, cx) => { this.drag = true; cx.stop_propagation(); cx.notify(); })))
+      .when(Boolean(tab), el => el.child(v_flex().id("files-preview").flex_1().min_h(0).overflow_hidden()
+        .when(gap > 0, el => el.bg(t.background).rounded_t(11))
+        .child(h_flex().h(30).flex_none().px(8).gap(8).items_center().text_size(12).text_color(t.muted)
+          .child(this.tabStrip(t, tab))
+          .when(Boolean(tab?.partial), el => el.child(div().id("files-partial").flex_none().text_size(11).text_color(t.blocked)
+            .tooltip("This file is over 8 MiB. Only the rows in its first 8 MiB are loaded, and sorting covers only those.").child("first 8 MiB")))
+          .when(Boolean(tab?.readonly && tab.state && !asTable), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+            .tooltip(tab.on ? "Files on another machine cannot be saved from here" : "Only part of this file is loaded").child("read-only")))
+          .when(Boolean(tab?.dirty), el => el.child(div().id("files-save").px(6).h(20).flex_none().rounded(5).cursor_pointer()
+            .text_size(11).items_center().flex().bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).tooltip("Save (Ctrl+S)")
+            .on_click((_e, cx) => this.save(tab, cx)).child(tab.saving ? "Saving…" : "Save")))
+          .when(md, el => el.child(div().id("files-md-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
+            .text_size(11).items_center().flex().tooltip(rendered ? "Show Markdown source" : "Render Markdown")
+            .when(rendered, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { localStorage.setItem("md", rendered ? "source" : "rendered"); cx.notify(); })
+            .child("MD")))
+          .when(csv, el => el.child(div().id("files-table-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
+            .text_size(11).items_center().flex().tooltip(asTable ? "Show the source, to edit it" : "Show as a table")
+            .when(asTable, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { localStorage.setItem("table", asTable ? "source" : "table"); cx.notify(); })
+            .child("Table")))
+        )
+        .child(asTable ? tableView(this, t, tab, cx)
+          : md && rendered
+          ? div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).text_size(13).text_color(t.foreground)
+            .child(TextView.markdown(`files-md-${tab.id}`, tab.state.value()).selectable(true))
+          : tab?.state
+          ? Editor.new(tab.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+          : div().p(12).text_color(t.dim).child(tab?.error || "Loading file…"))));
+  }
+}

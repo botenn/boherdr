@@ -1,0 +1,79 @@
+# boherdr
+
+One window for many agents: a side tree on the left that holds every space, agent, shell and split, the
+terminal in the middle, and a Files panel on the right that finds, previews and edits files.
+
+![boherdr](preview.png)
+
+## What you see
+
+- **Sidebar, 268 px** (44 to 480): a 46 px top strip with search, the tree, a 32 px footer with the
+  machine and settings. The tree's heading reads "Spaces", plus "N need you" in red when agents are
+  blocked. Each space is a bordered card: an 11 px upper-case name with a chevron, branch and tab count,
+  then its rows. Only the selected row is filled.
+- **Top bar, 46 px:** new-tab `+`, the Files and Changes buttons, window buttons. No tabs.
+- **Main panel:** the shown tab. Each pane has a 32 px header.
+- **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with the
+  folder name and a search icon, a 22 px folder line, a tree with 28 px rows, a divider that drags (15%
+  to 85%), a 30 px tab strip and the preview.
+- **File search:** a 640 px popup at the top with an input, up to 12 visible rows of 30 px (icon, name,
+  dim folder, matched letters in the accent color) and a count.
+
+## How it behaves
+
+- **Working:** spinner. **Blocked:** red "Needs you". **Done:** a dot until looked at. **Idle:** a ring.
+  A plain shell shows the working spinner while a command runs in it.
+- **Space name:** click folds, drag reorders, right-click opens the menu, hover `+` adds a tab. New spaces
+  start folded. A folded space lists working, blocked, done and pinned agents, busy shells, whole splits
+  and the shown tab.
+- **Row:** click shows it, double-click renames, right-click opens the menu, hover shows pin and `×`. Pinned
+  rows cannot be closed. Dragged onto the main panel, it splits the shown tab on the side where it is
+  dropped, with that half highlighted.
+- **Pane `×`:** in a split the terminal goes back to the tree, running, in the space it came from. A lone
+  pane closes.
+- **Files:** a click opens a tab. A dot marks unsaved edits, `Ctrl+S` or Save writes, closing an edited tab
+  takes a second click. `.md` is rendered unless `MD` is off. `.csv` and `.tsv` are tables unless `Table`
+  is off: header click sorts up, down, then file order; header edges resize; right-click copies a cell;
+  the header and row numbers stay in view. Right-click in the tree copies the path.
+- **`Ctrl+P`:** opens the search, and closes it again. With nothing typed it lists recent files and starts on
+  the second. Letters match in order with gaps over the path, words in any order, names before folders.
+
+## Built from
+
+- `layouts/boherdr.json`: the shipped `main` tree with `side-tree` in `sidebar-top`, `spaces` and
+  `sidebar-footer` (`props.part` is `top`, `tree` or `foot`), `top-bar` in `tabs`, `pane-head` as the pane
+  header, `files-split` in `files`, `link_handlers: ["files-split"]` and `panel` `max` 1600. The shipped
+  `agents` block is gone.
+- `side-tree`, `top-bar`, `pane-head` and `files-split` are changed copies of the shipped `sheet-side`,
+  `sheet-tabs`, `sheet-pane` and `files`. `find-file` is new, a popup opened with `mod.open`.
+- Shipped mods it uses: `changes`, `menu`, `new-menu`, `machine-add`, `worktree`, `agents` (sort menu), and
+  icons from `workspace-chrome` and `tabs`.
+- `terminals()` tells a busy shell: live, no status, and `foreground.pid !== pid`.
+- A drop runs `terminal.park`, `terminal.keep` with `place`, then `pane.swap` for left and above. The label
+  `sidetree.home` remembers the space.
+- `find-file` hands a file over in shared `files-split.open` (`{path, on, at}`) and reads
+  `files-split.recent`.
+- Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `hc label`.
+- Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-split`).
+
+## Watch out
+
+- The app stops a render that takes too long and reports nothing; the last frame just stays. Parse, sort
+  and search in `cx.spawn` in 6 ms slices with `cx.sleep(1)` between them.
+- Row numbers and cells of a table are two lists on one scroll handle. Draw the numbers after the cells, or
+  they go blank on a sideways scroll.
+- Scrolling does not re-render, so the folder line checks the position every 150 ms.
+- Any saved mod file reloads the mod and drops unsaved edits.
+- The drop zones assume the sizes above (46 px bar, 32 px footer, 8 px margins).
+- Limits: 500 entries per folder and 5,000 in the tree, 8 MiB of a CSV, 400,000 characters in the editor,
+  about 7 MB of paths in the search. In the home folder the search skips dotfiles.
+- Files on another machine are read-only. macOS and Windows are untested.
+
+## Done when
+
+- A blocked agent in a folded space is still listed, and the heading counts it.
+- `sleep 20` in a shell shows a spinner on its row, which goes away at the prompt.
+- A row dropped on the right half of the main panel becomes a split there, and its `×` puts it back.
+- A file edited in a tab and saved with `Ctrl+S` has changed on disk.
+- A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
+- `Ctrl+P`, part of a name, `Enter` opens that file from inside a terminal, with the Files panel hidden.

@@ -1,0 +1,4 @@
+{
+  "global": { "ctrl-p": "mod.open:find-file" },
+  "mod:files-split": { "ctrl-s": "files-split.save" }
+}

@@ -1,0 +1,5 @@
+# Written by the Herdr app into every mod folder
+*.d.ts
+jsconfig.json
+# Local notes for agents
+/AGENTS.md
