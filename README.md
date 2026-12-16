@@ -39,13 +39,6 @@ Installs into `~/.config/herdr-app` and adds shortcuts only if their keys are fr
 
 **Remove:** switch layouts (`Ctrl+Shift+L`), then remove `layouts/boherdr.json`, the `side-tree`, `top-bar`, `pane-head`, `files-panel` and `find-file` mod folders, and their shortcuts from `~/.config/herdr-app`.
 
-## Good to know
-
-- `Ctrl+P` overrides the terminal shortcut. Change it in `~/.config/herdr-app/keys.json` if needed. Customizing this file stops Herdr from adding new default keys.
-- Herdr updates don't update these mods. Use `scripts/rebase.sh <old-version> <new-version>` to merge upstream changes, resolve any conflicts, then reinstall.
-- Remote files are read-only. macOS and Windows are untested.
-- Rendered Markdown can load images from the web.
-
 ## What's inside
 
 One layout and five mods, installed together:
