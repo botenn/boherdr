@@ -29,8 +29,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Row:** click shows it, double-click renames, right-click opens the menu, hover shows pin and `×`. Pinned
   rows cannot be closed. Dragged onto the main panel, it splits the shown tab on the side where it is
   dropped, with that half highlighted.
-- **Pane `×`:** in a split the terminal goes back to the tree, running, in the space it came from. A lone
-  pane closes.
+- **Pane header:** `×` closes the pane and ends its program. In a split, the button before it (an arrow out of
+  a box) moves the terminal to a row of its own in the tree, running, in the space it came from, and unfolds
+  that space.
 - **Files:** a click opens a tab. A dot marks unsaved edits, `Ctrl+S` or Save writes, closing an edited tab
   takes a second click. `.md` is rendered unless `MD` is off. `.csv` and `.tsv` are tables unless `Table`
   is off: header click sorts up, down, then file order; header edges resize; right-click copies a cell;
@@ -53,6 +54,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - `terminals()` tells a busy shell: live, no status, and `foreground.pid !== pid`.
 - A drop runs `terminal.park`, `terminal.keep` with `place`, then `pane.swap` for left and above. The label
   `sidetree.home` remembers the space.
+- The move-out button only sets shared `pane-head.unsplit` (`{terminal, at}`). `top-bar` does the move
+  (`terminal.park`, then `hc label`) and sets `side-tree.unfold` (`{space, at}`).
 - `find-file` hands a file over in shared `files-split.open` (`{path, on, at}`) and reads
   `files-split.recent`.
 - Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
@@ -68,6 +71,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - `image()` reads only inside the app's folder but follows links, so pictures are linked into
   `data/files-split-images`. `TextView.markdown` draws only `http(s)` pictures, so the text is cut at local ones.
 - `cx.spawn` runs inside the render up to its first `await`. Sleep first, then do the work.
+- A pane's header and its tasks go away with the pane: work that removes the pane must run in another mod.
 - Scrolling does not re-render, so the folder line checks the position every 150 ms.
 - Any saved mod file reloads the mod and drops unsaved edits.
 - The drop zones assume the sizes above (46 px bar, 32 px footer, 8 px margins).
@@ -80,7 +84,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 
 - A blocked agent in a folded space is still listed, and the heading counts it.
 - `sleep 20` in a shell shows a spinner on its row, which goes away at the prompt.
-- A row dropped on the right half of the main panel becomes a split there, and its `×` puts it back.
+- A row dropped on the right half of the main panel becomes a split there, and its move-out button puts it back.
+- A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
 - A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
 - A PNG opens as a picture, and a `.md` with `![x](that.png)` shows it.

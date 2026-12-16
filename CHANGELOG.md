@@ -2,6 +2,9 @@
 
 ## 2026-12-15
 
+- A pane's `×` in a split closes it for real. A new button next to it moves the terminal out of the split, back to
+  the tree. Before, `×` was meant to do that, but left the terminal running with no row in the tree.
+- README: splits and the `Ctrl+P` search with pictures, file tabs, copying a path, and a new main picture.
 - Picture files open as pictures in the Files panel, and rendered Markdown shows local pictures.
 - `Ctrl+P` file search: new `find-file` mod, and a search icon in the Files header.
 - CSV and TSV files open as a table with sorting, column resizing and cell copy.

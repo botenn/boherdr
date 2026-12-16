@@ -1,7 +1,7 @@
 // Changed from Herdr app 0.1.21's defaults/mods/sheet-pane/main.js (Apache 2.0). See README.md.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, terminals, spaces, hc, notify } from "herdr";
+import { panes, props, run, theme, home, setShared } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -37,7 +37,6 @@ function programInk(theme, background) {
 export default class Pane extends View {
   init() { this.hovered = false; }
 
-  // `command`: an app command and its args, or a function to call with the click's cx.
   button(t, id, icon, command, args) {
     return div()
       .id(id)
@@ -47,42 +46,9 @@ export default class Pane extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (typeof command === "function") command(cx);
-        else run(command, args);
+        run(command, args);
       })
       .child(svg(`mods/pane/${icon}.svg`).size(14));
-  }
-
-  // In a split tab the X puts the terminal back in the side tree as a tab of its own, still running:
-  // park takes its pane away, then the core's tab labels give it a new tab without showing it.
-  // It goes to the space it was dragged from (label `sidetree.home`) when that still exists.
-  minimize(p, cx) {
-    const address = p.terminal;
-    const machine = address.includes("/") ? address.split("/")[0] : null;
-    const local = id => machine && id.startsWith(`${machine}/`) ? id.slice(machine.length + 1) : id;
-    const all = spaces();
-    const wanted = terminals().find(k => k.address === address)?.labels?.["sidetree.home"];
-    const target = all.find(s => (s.machine ?? null) === machine && local(s.id) === wanted)
-      ?? all.find(s => s.tabs.some(tab => tab.id === p.tab));
-    if (!target) return;
-    cx.spawn(async cx => {
-      run("terminal.park", { terminal: address });
-      for (let i = 0; i < 60 && panes().some(o => o.terminal === address); i++) await cx.sleep(50);
-      const tab = "tb" + Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-      let moved = false;
-      try { moved = (await hc(["label", address, `herdr.space=${local(target.id)}`, `herdr.tab=${tab}`])).code === 0; } catch {}
-      if (!moved) {
-        // Never leave it without a pane.
-        run("terminal.keep", { terminal: address });
-        notify({ title: "Couldn't move it to the side tree", body: "It went to a new tab here instead.", level: "warning", timeout: 5000 });
-        return;
-      }
-      // A name given to the pane follows it to its tab.
-      if (!p.name) return;
-      const id = machine ? `${machine}/${tab}` : tab;
-      for (let i = 0; i < 60 && !spaces().some(s => s.tabs.some(k => k.id === id)); i++) await cx.sleep(50);
-      run("tab.rename", { id, name: p.name });
-    });
   }
 
   render() {
@@ -124,8 +90,13 @@ export default class Pane extends View {
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
         .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
-        .child(all.filter(o => o.tab === p.tab).length > 1 && p.terminal
-          ? this.button(t, `ph-x-${pane}`, "close", cx => this.minimize(p, cx)).tooltip("Back to the side tree (keeps running)")
-          : this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
+        // Only in a split: out of it, to a tab of its own in the side tree. This header goes away with the
+        // pane, so it only asks; top-bar/unsplit.js does the move.
+        .when(Boolean(p.terminal) && all.filter(o => o.tab === p.tab).length > 1, el => el.child(
+          div().id(`ph-out-${pane}`).p(3).rounded(4).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Move out of the split (keeps running)")
+            .on_click((_e, cx) => { cx.stop_propagation(); setShared("pane-head.unsplit", { terminal: p.terminal, at: Date.now() }); })
+            .child(svg("mods/pane-head/unsplit.svg").size(14))))
+        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
   }
 }

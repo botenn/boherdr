@@ -225,7 +225,7 @@ export default class SheetSide extends View {
     const from = spaces().flatMap(s => s.tabs).find(tab => tab.id === d.tab);
     const name = from?.named && !/^\d+$/.test(from.name) && from.panes === 1 ? from.name : null;
     cx.spawn(async cx => {
-      // Where the pane header's X sends it back to (the core's ids carry no machine prefix).
+      // Where the pane header's move-out button sends it back to (the core's ids carry no machine prefix).
       const m = machine(d.terminal);
       const home = m && d.space?.startsWith(`${m}/`) ? d.space.slice(m.length + 1) : d.space;
       try { if (home) await hc(["label", d.terminal, `sidetree.home=${home}`]); } catch {}
@@ -362,6 +362,13 @@ export default class SheetSide extends View {
   // shells with a command running,
   // and the active space always lists the tab you are on: no tab bar says where you are.
   tree(t, narrow, mac, width) {
+    // A terminal was moved out of a split into this space (top-bar/unsplit.js): show its row.
+    const unfold = shared("side-tree.unfold");
+    if (unfold?.space && unfold.at !== this.unfolded) {
+      this.unfolded = unfold.at;
+      // The value is persisted: an older one is from before a restart or a reload.
+      if (Date.now() - unfold.at < 10000 && !this.spaces.open.has(unfold.space)) this.spaces.toggleOpen(unfold.space);
+    }
     const searchRow = mac && !narrow && !window()?.fullscreen;
     const allSpaces = spaces();
     const order = [];
