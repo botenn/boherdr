@@ -9,7 +9,7 @@ export const isSvg = name => /\.svg$/i.test(name);
 // image() only reads files in the app's folder, but follows links there, up to 16 MiB. So each
 // picture gets a link in this folder. The name has the file's time and size in it, because the app
 // keeps a decoded picture by name. Nothing under data/ reloads a mod.
-const folder = () => `${appHome()}/data/files-split-images`;
+const folder = () => `${appHome()}/data/files-panel-images`;
 const LIMIT = 16 * 1024 * 1024;
 const LINK = `d=$1; shift; mkdir -p "$d" || exit 1
 for p; do
@@ -34,7 +34,7 @@ export async function pictureFiles(paths, on) {
     : await exec("sh", ["-c", LINK, "files", folder(), ...paths]);
   if (r.code !== 0) throw new Error(r.stderr || "Cannot read this picture");
   const out = r.stdout.split("\0");
-  return paths.map((_, i) => out[i]?.startsWith("ok ") ? { src: `data/files-split-images/${out[i].slice(3)}` }
+  return paths.map((_, i) => out[i]?.startsWith("ok ") ? { src: `data/files-panel-images/${out[i].slice(3)}` }
     : { error: out[i] === "large" ? "Picture is over 16 MiB" : "Picture not found" });
 }
 

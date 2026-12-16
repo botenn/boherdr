@@ -341,7 +341,7 @@
                           "id": "files",
                           "type": "block",
                           "content": {
-                            "mod": "files-split",
+                            "mod": "files-panel",
                             "props": {
                               "bare": true
                             }
@@ -423,6 +423,6 @@
   ],
   "preview": "mods/sheet-tabs/preview.svg",
   "link_handlers": [
-    "files-split"
+    "files-panel"
   ]
 }

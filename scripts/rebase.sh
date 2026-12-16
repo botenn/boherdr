@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 for tag in "$1" "$2"; do git clone -q --depth 1 -b "$tag" https://github.com/herdrdev/herdr-app "$tmp/$tag" 2>/dev/null || { echo "cannot get Herdr $tag" >&2; exit 1; }; done
 
-for pair in files:files-split sheet-side:side-tree sheet-tabs:top-bar sheet-pane:pane-head; do
+for pair in files:files-panel sheet-side:side-tree sheet-tabs:top-bar sheet-pane:pane-head; do
   from=${pair%:*} to=${pair#*:}
   old=$tmp/$1/defaults/mods/$from new=$tmp/$2/defaults/mods/$from
   # Herdr's own names become the names used here, as its "Duplicate mod" does.

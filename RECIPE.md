@@ -46,9 +46,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 
 - `layouts/boherdr.json`: the shipped `main` tree with `side-tree` in `sidebar-top`, `spaces` and
   `sidebar-footer` (`props.part` is `top`, `tree` or `foot`), `top-bar` in `tabs`, `pane-head` as the pane
-  header, `files-split` in `files`, `link_handlers: ["files-split"]` and `panel` `max` 1600. The shipped
+  header, `files-panel` in `files`, `link_handlers: ["files-panel"]` and `panel` `max` 1600. The shipped
   `agents` block is gone.
-- `side-tree`, `top-bar`, `pane-head` and `files-split` are changed copies of the shipped `sheet-side`,
+- `side-tree`, `top-bar`, `pane-head` and `files-panel` are changed copies of the shipped `sheet-side`,
   `sheet-tabs`, `sheet-pane` and `files`. `find-file` is new, a popup opened with `mod.open`.
 - Shipped mods it uses: `changes`, `menu`, `new-menu`, `machine-add`, `worktree`, `agents` (sort menu), and
   icons from `workspace-chrome` and `tabs`.
@@ -57,11 +57,11 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   `sidetree.home` remembers the space.
 - The move-out button only sets shared `pane-head.unsplit` (`{terminal, at}`). `top-bar` does the move
   (`terminal.park`, then `hc label`) and sets `side-tree.unfold` (`{space, at}`).
-- `find-file` hands a file over in shared `files-split.open` (`{path, on, at}`) and reads
-  `files-split.recent`.
+- `find-file` hands a file over in shared `files-panel.open` (`{path, on, at}`) and reads
+  `files-panel.recent`.
 - Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
   `cksum`, `ln`, `hc label`, `hc exec`.
-- Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-split`).
+- Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-panel`).
 
 ## Watch out
 
@@ -70,7 +70,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - Row numbers and cells of a table are two lists on one scroll handle. Draw the numbers after the cells, or
   they go blank on a sideways scroll.
 - `image()` reads only inside the app's folder but follows links, so pictures are linked into
-  `data/files-split-images`. `TextView.markdown` draws only `http(s)` pictures, so the text is cut at local ones.
+  `data/files-panel-images`. `TextView.markdown` draws only `http(s)` pictures, so the text is cut at local ones.
 - `cx.spawn` runs inside the render up to its first `await`. Sleep first, then do the work.
 - A pane's header and its tasks go away with the pane: work that removes the pane must run in another mod.
 - Scrolling does not re-render, so the folder line checks the position every 150 ms.

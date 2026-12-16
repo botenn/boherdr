@@ -1,4 +1,4 @@
-// Find a file by name and open it in the Files panel (the files-split mod). Searches the folder that
+// Find a file by name and open it in the Files panel (the files-panel mod). Searches the folder that
 // the panel shows. Type to filter, ↑/↓ and Enter to open, Esc to leave. Opened by keys.json
 // "ctrl-p": "mod.open:find-file" and by the search button in the panel's header.
 import { View, div, svg } from "gpui-kit";
@@ -6,7 +6,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, layout, run, theme, settings, props, closeOverlay, shared, setShared, notify, checking } from "herdr";
 import { entry, places, search } from "./match.js";
 
-// The same folder that files-split shows (its location()).
+// The same folder that files-panel shows (its location()).
 function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
@@ -48,8 +48,8 @@ export default class FindFile extends View {
     this.root = cwd; this.on = on ?? null;
     this.files = null; this.more = false; this.error = null;
     this.query = ""; this.at = 0; this.scroll = ScrollHandle.new();
-    // files-split keeps this list: the files opened last, newest first, and which have a tab.
-    this.recent = (shared("files-split.recent") ?? []).map(file => {
+    // files-panel keeps this list: the files opened last, newest first, and which have a tab.
+    this.recent = (shared("files-panel.recent") ?? []).map(file => {
       const inside = (file.on ?? null) === this.on && cwd && file.full.startsWith(this.under(""));
       return { ...entry(inside ? file.full.slice(this.under("").length) : file.full), full: file.full, on: file.on ?? null, open: file.open, inside };
     });
@@ -128,11 +128,11 @@ export default class FindFile extends View {
   open(file) {
     if (!file) return;
     closeOverlay(props().overlay);
-    if (!JSON.stringify(layout()).includes('"mod":"files-split"')) { notify({ title: "This layout has no Files panel", level: "warning" }); return; }
-    // The ids are those of the main layout's side panel, as in files-split/link.js.
+    if (!JSON.stringify(layout()).includes('"mod":"files-panel"')) { notify({ title: "This layout has no Files panel", level: "warning" }); return; }
+    // The ids are those of the main layout's side panel, as in files-panel/link.js.
     run("layout.select", { stack: "panel-body", child: "files" });
     run("layout.show", { id: "panel" });
-    setShared("files-split.open", { path: file.full ?? this.under(file.path), on: file.full ? file.on : this.on, at: Date.now() });
+    setShared("files-panel.open", { path: file.full ?? this.under(file.path), on: file.full ? file.on : this.on, at: Date.now() });
   }
 
   // Text with the matched letters in the accent color. `from` is where the text starts in the path.
@@ -156,7 +156,7 @@ export default class FindFile extends View {
     return h_flex().id(`find-${i}`).h(ROW).flex_none().px(10).gap(10).items_center().overflow_hidden().rounded(7).cursor_pointer()
       .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click(() => this.open(file))
-      .child(svg("mods/files-split/file.svg").size(14).flex_none().text_color(t.muted))
+      .child(svg("mods/files-panel/file.svg").size(14).flex_none().text_color(t.muted))
       .child(h_flex().flex_none().text_color(t.foreground).children(this.marked(name, file.nameAt, hits, t)))
       .child(h_flex().flex_1().min_w(0).overflow_hidden().text_size(11.5).text_color(t.dim)
         .when(cut > 0, el => el.child(div().flex_none().child("…"))).children(this.marked(folder.slice(cut), cut, hits, t)))

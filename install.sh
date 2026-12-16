@@ -6,7 +6,7 @@ set -eu
 H=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 D=$(cd "$(dirname "$0")" && pwd)
 TESTED=0.1.21
-MODS="files-split side-tree top-bar pane-head find-file"
+MODS="files-panel side-tree top-bar pane-head find-file"
 
 case "${1:-}" in "" | --update) ;; *) echo "usage: ./install.sh [--update]" >&2; exit 2 ;; esac
 command -v python3 >/dev/null || { echo "python3 is needed to add the keys" >&2; exit 1; }

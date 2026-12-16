@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16
+
+- Renamed the `files-split` mod to `files-panel`, to match what the README calls it. After `./install.sh --update`, remove
+  `mods/files-split` and the `mod:files-split` section of `keys.json` from `~/.config/herdr-app` by hand.
+
 ## 2026-12-15
 
 - The `Ctrl+P` search opens at the top of the Files panel instead of the middle of the window.

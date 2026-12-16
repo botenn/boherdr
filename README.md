@@ -59,7 +59,7 @@ Drop it, and both run side by side. The tree shows the split as one row with its
 - The split stays listed with all its panes when you fold the space.
 - A row can't be dropped into the tab it is already in, or into a space on another machine.
 
-**Files panel** (`files-split`)
+**Files panel** (`files-panel`)
 
 - The tree stays on top; files open in tabs below it. Drag the line between them.
 - Open as many files as you like, each in its own tab. The tabs stay when you go to another space, and
@@ -102,7 +102,7 @@ the file in a tab of the Files panel, and `Esc` closes the search.
 - Herdr updates do not update these mods. See [Newer Herdr](#newer-herdr).
 - The mods use no network, except that rendered Markdown loads the web pictures it names. They run `git`,
   `sh`, `rg`, `find`, `head` and `hc` to list files and arrange terminals. They write only the files that you
-  save, Herdr's own settings, and links to viewed pictures in `data/files-split-images` (dropped after a week).
+  save, Herdr's own settings, and links to viewed pictures in `data/files-panel-images` (dropped after a week).
 - macOS and Windows are untested. `Ctrl+P` and large CSV files need a Unix shell.
 - Files on another machine open read-only.
 
@@ -119,7 +119,7 @@ and lists any conflicts to fix by hand. Then run `./install.sh --update`.
 | `mods/side-tree/` | The side tree, with its top strip and footer |
 | `mods/top-bar/` | The bar above the terminals |
 | `mods/pane-head/` | The header of each pane |
-| `mods/files-split/` | The Files panel: tree, tabs, editor, Markdown and tables |
+| `mods/files-panel/` | The Files panel: tree, tabs, editor, Markdown and tables |
 | `mods/find-file/` | The `Ctrl+P` file search |
 | `images/` | The pictures in this README |
 | `keys.json` | The two keys that the installer adds |

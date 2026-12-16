@@ -132,7 +132,7 @@ export default class Files extends View {
     } catch {}
     this.restoring = false;
     this.remember();
-    // keys.json "mod:files-split": { "ctrl-s": "files-split.save" }
+    // keys.json "mod:files-panel": { "ctrl-s": "files-panel.save" }
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); cx.notify(); } });
   }
 
@@ -281,7 +281,7 @@ export default class Files extends View {
     if (checking() || this.restoring) return;
     localStorage.setItem("tabs", JSON.stringify({ active: this.active, files: this.tabs.map(tab => ({ full: tab.full, on: tab.on })) }));
     // For the find-file mod: the last files shown, newest first, then open tabs not shown since.
-    const ids = new Set(), recent = [], old = shared("files-split.recent") ?? [];
+    const ids = new Set(), recent = [], old = shared("files-panel.recent") ?? [];
     for (const file of [...[this.tab()].filter(Boolean), ...old, ...this.tabs]) {
       const { full, on = null } = file, id = JSON.stringify([on, full]);
       if (ids.has(id)) continue;
@@ -289,7 +289,7 @@ export default class Files extends View {
       const open = this.tabs.some(tab => tab.id === id);
       if (open || recent.length < 30) recent.push({ full, on, open });
     }
-    if (JSON.stringify(recent) !== JSON.stringify(old)) setShared("files-split.recent", recent);
+    if (JSON.stringify(recent) !== JSON.stringify(old)) setShared("files-panel.recent", recent);
   }
 
   // A file clicked in the tree.
@@ -457,8 +457,8 @@ export default class Files extends View {
           cx.stop_propagation(); cx.write_to_clipboard(absolute);
           notify({ title: "Path copied", body: absolute, timeout: 2000 });
         })
-        .child(entry.dir ? svg(`mods/files-split/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/files-split/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(entry.dir ? svg(`mods/files-panel/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+        .child(svg(`mods/files-panel/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
         .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
@@ -470,7 +470,7 @@ export default class Files extends View {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     // A file link clicked in a terminal (link.js) or a file picked in find-file: open it once, in a tab.
-    const link = shared("files-split.open");
+    const link = shared("files-panel.open");
     if (link?.path && link.at !== this.linked) {
       this.linked = link.at;
       // The value is persisted: an older one is a click from before a restart or a reload.
@@ -535,7 +535,7 @@ export default class Files extends View {
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       // The preview sits below the tree; drag the handle between them to resize.
-      .when(Boolean(tab), el => el.child(div().id("files-split-handle").h(gap || 5).flex_none().cursor_row_resize()
+      .when(Boolean(tab), el => el.child(div().id("files-panel-handle").h(gap || 5).flex_none().cursor_row_resize()
         .when(gap === 0, el => el.border_t(1).border_color(this.drag ? t.accent : t.border).hover(s => s.border_color(t.accent)))
         .when(gap > 0, el => el.bg(this.drag ? t.accent : t.chrome).hover(s => s.bg(t.accent)))
         .on_mouse_down("left", (_e, cx) => { this.drag = true; cx.stop_propagation(); cx.notify(); })))
