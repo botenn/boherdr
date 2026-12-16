@@ -2,6 +2,7 @@
 
 ## 2026-12-15
 
+- The `Ctrl+P` search opens at the top of the Files panel instead of the middle of the window.
 - A pane's `×` in a split closes it for real. A new button next to it moves the terminal out of the split, back to
   the tree. Before, `×` was meant to do that, but left the terminal running with no row in the tree.
 - README: splits and the `Ctrl+P` search with pictures, file tabs, copying a path, and a new main picture.

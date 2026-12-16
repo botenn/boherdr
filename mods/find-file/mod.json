@@ -1,6 +1,6 @@
 {
   "place": "none",
   "title": "Find file",
-  "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 640, "height": 0.8 },
+  "overlay": { "kind": "popup", "at": "top", "offset": 0, "width": 1, "height": 1, "frame": "none" },
   "palette": [{ "title": "Find file", "command": "mod.open", "args": { "name": "find-file" }, "words": "search open go to file name" }]
 }

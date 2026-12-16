@@ -26,7 +26,20 @@ const LIST = `cd "$1" || exit 1
   else find . -name .git -prune -o -type f -print | sed 's|^\\./||'
   fi; } 2>/dev/null | LC_ALL=C awk '{ n += length($0) + 1; if (n > 7000000) { print "//more"; exit } print }' | LC_ALL=C sort -u`;
 
-const ROW = 30;
+// EDGE: the app keeps a popup this far from the window's left and top edge.
+const ROW = 30, WIDTH = 640, EDGE = 8;
+
+const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((hit, child) => hit ?? findNode(child, id), null);
+
+// Where the box goes, in px from the window's edges. At the top of the Files panel, as wide as fits in it;
+// at the top of the window, in the middle, when that panel is hidden.
+// shortcut: the main layout's sizes (46 px top bar, 8 px right margin, 368 px panel), as in side-tree's dropZone().
+function spot() {
+  const panel = findNode(layout(), "panel");
+  if (!panel || panel.hidden) return { width: WIDTH, top: 40 };
+  const room = panel.size?.px ?? 368, width = Math.min(WIDTH, room - 16);
+  return { width, top: 46 + 6, right: 8 + (room - width) / 2 };
+}
 const commas = n => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 
 export default class FindFile extends View {
@@ -135,11 +148,11 @@ export default class FindFile extends View {
     return parts;
   }
 
-  row(file, i, t) {
+  row(file, i, t, width) {
     const hits = this.matchedFor ? places(this.matchedFor, file) : new Set();
     const name = file.path.slice(file.nameAt), folder = file.path.slice(0, Math.max(0, file.nameAt - 1));
     // Long folders lose their start: the end says more.
-    const room = Math.max(12, 84 - Math.ceil(name.length * 1.15)), cut = Math.max(0, folder.length - room);
+    const room = Math.max(12, Math.floor((width - 80) / 6.6) - Math.ceil(name.length * 1.15)), cut = Math.max(0, folder.length - room);
     return h_flex().id(`find-${i}`).h(ROW).flex_none().px(10).gap(10).items_center().overflow_hidden().rounded(7).cursor_pointer()
       .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click(() => this.open(file))
@@ -156,7 +169,10 @@ export default class FindFile extends View {
     const empty = this.error ?? (typed ? (this.searching ? (this.files ? "Searching…" : "Listing files…") : "No matching files") : "Type part of a file name");
     const count = !typed ? (list.length ? "Recent files" : "") : this.searching ? (list.length ? (this.files ? "Searching…" : "Listing files…") : "") : !this.matched ? ""
       : `${commas(this.matched.length)} match${this.matched.length === 1 ? "" : "es"}${this.matched.length > list.length ? `, best ${list.length} shown` : ""}`;
-    return v_flex().id("find-file").w_full().min_h(0).p(10).gap(8).bg(t.popover).text_size(13).text_color(t.foreground)
+    const { width, top, right } = spot(), close = () => closeOverlay(props().overlay);
+    const box = v_flex().id("find-file").w(width).flex_none().max_h_full().min_h(0).p(10).gap(8).bg(t.popover).text_size(13).text_color(t.foreground)
+      .rounded(10).border_1().border_color(t.border).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_key_down((e, cx) => {
         if (e.key === "escape") { closeOverlay(props().overlay); return; }
         const step = e.key === "down" ? 1 : e.key === "up" ? -1 : 0;
@@ -169,9 +185,13 @@ export default class FindFile extends View {
         .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground)))
       .child(v_flex().id("find-list").h(Math.min(12, Math.max(1, list.length)) * ROW).min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-        .children(list.length ? list.map((file, i) => this.row(file, i, t))
+        .children(list.length ? list.map((file, i) => this.row(file, i, t, width))
           : [h_flex().h(ROW).px(10).items_center().text_color(this.error ? t.blocked : t.dim).child(empty)]))
       .when(Boolean(count) || this.more, el => el.child(h_flex().px(10).gap(8).flex_none().text_size(11).text_color(t.dim).child(count)
         .when(this.more, el => el.child(div().text_color(t.blocked).child(`Only ${commas(this.files?.length ?? 0)} files are searched: this folder has more`)))));
+    // The overlay is the whole window, see-through: a press beside the box closes it.
+    return h_flex().id("find-file-back").size_full().items_start().pt(top - EDGE).pb(24)
+      .when(right === undefined, el => el.justify_center().pr(2 * EDGE)).when(right !== undefined, el => el.justify_end().pr(right + EDGE))
+      .on_mouse_down("left", close).on_mouse_down("right", close).child(box);
   }
 }

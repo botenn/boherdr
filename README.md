@@ -82,6 +82,7 @@ the file in a tab of the Files panel, and `Esc` closes the search.
 
 ![Ctrl+P with "water" typed, and five matching files](images/find-file.png)
 
+- The search opens at the top of the Files panel, or at the top of the window when that panel is hidden.
 - It searches the folder that the Files panel shows, and matches names and paths: `hpread` finds
   `herdr-patches/README.md`. With several words, the order doesn't matter.
 - Before you type, it lists the files you opened last. `Ctrl+P`, `Enter` goes back to the file before this one.

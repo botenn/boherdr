@@ -16,7 +16,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with the
   folder name and a search icon, a 22 px folder line, a tree with 28 px rows, a divider that drags (15%
   to 85%), a 30 px tab strip and the preview.
-- **File search:** a 640 px popup at the top with an input, up to 12 visible rows of 30 px (icon, name,
+- **File search:** a popup centered at the top of the Files panel, as wide as fits in it up to 640 px (at the
+  top of the window when the panel is hidden), with an input, up to 12 visible rows of 30 px (icon, name,
   dim folder, matched letters in the accent color) and a count.
 
 ## How it behaves
