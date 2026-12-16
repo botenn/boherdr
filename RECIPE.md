@@ -34,7 +34,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Files:** a click opens a tab. A dot marks unsaved edits, `Ctrl+S` or Save writes, closing an edited tab
   takes a second click. `.md` is rendered unless `MD` is off. `.csv` and `.tsv` are tables unless `Table`
   is off: header click sorts up, down, then file order; header edges resize; right-click copies a cell;
-  the header and row numbers stay in view. Right-click in the tree copies the path.
+  the header and row numbers stay in view. Right-click in the tree copies the path. Picture files show
+  centered, shrunk to fit and never enlarged, with their size in the bar; `.svg` has an `SVG` toggle for the
+  source. Rendered Markdown shows local pictures, and a click on one opens it in a tab.
 - **`Ctrl+P`:** opens the search, and closes it again. With nothing typed it lists recent files and starts on
   the second. Letters match in order with gaps over the path, words in any order, names before folders.
 
@@ -53,7 +55,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   `sidetree.home` remembers the space.
 - `find-file` hands a file over in shared `files-split.open` (`{path, on, at}`) and reads
   `files-split.recent`.
-- Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `hc label`.
+- Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
+  `cksum`, `ln`, `hc label`, `hc exec`.
 - Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-split`).
 
 ## Watch out
@@ -62,10 +65,14 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   and search in `cx.spawn` in 6 ms slices with `cx.sleep(1)` between them.
 - Row numbers and cells of a table are two lists on one scroll handle. Draw the numbers after the cells, or
   they go blank on a sideways scroll.
+- `image()` reads only inside the app's folder but follows links, so pictures are linked into
+  `data/files-split-images`. `TextView.markdown` draws only `http(s)` pictures, so the text is cut at local ones.
+- `cx.spawn` runs inside the render up to its first `await`. Sleep first, then do the work.
 - Scrolling does not re-render, so the folder line checks the position every 150 ms.
 - Any saved mod file reloads the mod and drops unsaved edits.
 - The drop zones assume the sizes above (46 px bar, 32 px footer, 8 px margins).
 - Limits: 500 entries per folder and 5,000 in the tree, 8 MiB of a CSV, 400,000 characters in the editor,
+  16 MiB for a picture,
   about 7 MB of paths in the search. In the home folder the search skips dotfiles.
 - Files on another machine are read-only. macOS and Windows are untested.
 
@@ -76,4 +83,5 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A row dropped on the right half of the main panel becomes a split there, and its `×` puts it back.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
 - A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
+- A PNG opens as a picture, and a `.md` with `![x](that.png)` shows it.
 - `Ctrl+P`, part of a name, `Enter` opens that file from inside a terminal, with the Files panel hidden.

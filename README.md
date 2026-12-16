@@ -45,6 +45,9 @@ mod folders from `~/.config/herdr-app`, and take the two keys out of `keys.json`
 - Files can be edited. `Ctrl+S` saves, and refuses when the file changed on disk in the meantime.
 - Markdown is rendered (`MD` button for the source). CSV and TSV are tables that sort, resize and copy
   (`Table` button for the source).
+- Pictures (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, SVG) show up to 16 MiB, shrunk to fit. The `SVG` button
+  switches to the source. Markdown shows its pictures too; click one to open it in a tab. A picture in a
+  list, table or quote is shown right below it.
 - A line above the tree shows which folder you have scrolled into.
 - `Ctrl`+click on a file path in a terminal opens it here.
 
@@ -64,8 +67,9 @@ mod folders from `~/.config/herdr-app`, and take the two keys out of `keys.json`
   Up arrow also does. To keep it, change the key in `~/.config/herdr-app/keys.json`.
 - Once `keys.json` has been edited, Herdr stops adding its own new default keys to it.
 - Herdr updates do not update these mods. See [Newer Herdr](#newer-herdr).
-- The mods use no network. They run `git`, `sh`, `rg`, `find`, `head` and `hc` to list files and
-  arrange terminals, and write only the files that you save and Herdr's own settings.
+- The mods use no network, except that rendered Markdown loads the web pictures it names. They run `git`,
+  `sh`, `rg`, `find`, `head` and `hc` to list files and arrange terminals. They write only the files that you
+  save, Herdr's own settings, and links to viewed pictures in `data/files-split-images` (dropped after a week).
 - macOS and Windows are untested. `Ctrl+P` and large CSV files need a Unix shell.
 - Files on another machine open read-only.
 

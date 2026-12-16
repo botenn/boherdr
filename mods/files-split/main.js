@@ -5,6 +5,8 @@ import { v_flex, h_flex, Editor, EditorState, TextView, ScrollHandle, VirtualLis
 import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, checking, nextCommand } from "herdr";
 import { isTable } from "./csv.js";
 import { tableView, dragColumn } from "./table.js";
+import { isImage, isSvg, pictureFiles, dropOldPictures, splitMarkdown } from "./images.js";
+import { pictureView, inlinePicture } from "./picture.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -113,6 +115,7 @@ export default class Files extends View {
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     // Open files, as tabs over the preview. They stay open when the tree follows another folder.
     this.tabs = []; this.active = null;
+    this.assets = new Map(); // Pictures by what image() takes, with their sizes.
     // The tree's scroll position, for the folder line under the header (crumbFolder).
     this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = "";
     // Scrolling does not re-render a mod, so look at the position a few times a second.
@@ -120,6 +123,7 @@ export default class Files extends View {
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
     if (checking()) return;
+    dropOldPictures();
     try {
       const kept = JSON.parse(localStorage.getItem("tabs") || "null");
       this.restoring = true;
@@ -305,8 +309,16 @@ export default class Files extends View {
 
   load(tab, cx) {
     tab.loading = true;
+    tab.split = null; // Look at the pictures in Markdown again too.
     cx.spawn(async cx => {
       try {
+        if (isImage(tab.name)) {
+          const [asset] = await this.pictures([tab.full], tab.on);
+          if (!this.tabs.includes(tab)) return;
+          tab.picture = asset;
+          cx.notify();
+          if (!isSvg(tab.name)) return; // An SVG is also text that can be edited.
+        }
         const { text, partial = false } = await fileText(tab);
         if (!this.tabs.includes(tab) || tab.dirty) return;
         tab.error = null;
@@ -334,6 +346,49 @@ export default class Files extends View {
       } catch { if (!tab.state) tab.error = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { tab.loading = false; cx.notify(); }
     });
+  }
+
+  // The pictures at these paths, ready to draw. One that did not change keeps its known size.
+  async pictures(paths, on) {
+    const found = await pictureFiles(paths, on).catch(e => paths.map(() => ({ error: String(e) })));
+    return found.map(asset => {
+      if (!asset.src) return asset;
+      if (!this.assets.has(asset.src)) this.assets.set(asset.src, asset);
+      return this.assets.get(asset.src);
+    });
+  }
+
+  // Finds the local pictures in a Markdown tab's text, outside render() because it can take long.
+  // Until it is done, the text shows as it was before.
+  splitPictures(tab, text, cx) {
+    if (tab.split === text) return;
+    tab.split = text;
+    cx.spawn(async cx => {
+      // A task runs inside the render up to its first await, and a long render is stopped.
+      let since = 0;
+      const pause = async () => { if (Date.now() - since > 6) { await cx.sleep(1); since = Date.now(); } };
+      await pause();
+      const parts = await splitMarkdown(text, tab.full, pause);
+      if (tab.split !== text) return;
+      const paths = [...new Set((parts ?? []).flatMap(part => part.pictures ?? []).map(picture => picture.path))].slice(0, 300);
+      const assets = await this.pictures(paths, tab.on);
+      if (tab.split !== text) return;
+      tab.parts = parts;
+      tab.assets = new Map(paths.map((path, i) => [path, assets[i]]));
+      cx.notify();
+    });
+  }
+
+  markdown(t, tab, cx) {
+    const text = tab.state.value();
+    this.splitPictures(tab, text, cx);
+    const view = div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).text_size(13).text_color(t.foreground);
+    if (!tab.parts) return view.child(TextView.markdown(`files-md-${tab.id}`, text).selectable(true));
+    const room = Math.max(40, (this.width || 368) / (settings()?.zoom || 1) - 34);
+    return view.children(tab.parts.map((part, i) => part.text
+      ? TextView.markdown(`files-md-${tab.id}-${i}`, part.text).selectable(true)
+      : h_flex().flex_wrap().items_end().gap(6).py(6).children(part.pictures.map((picture, n) => inlinePicture(t, tab.assets.get(picture.path),
+        { ...picture, id: `files-md-picture-${i}-${n}`, room, open: cx => this.open(picture.path, tab.on, cx) }, cx)))));
   }
 
   save(tab, cx) {
@@ -435,6 +490,9 @@ export default class Files extends View {
     const rendered = localStorage.getItem("md") !== "source";
     // CSV and TSV files show as a table unless the bar's Table toggle was turned off (remembered).
     const csv = Boolean(tab?.state) && isTable(tab.name), asTable = csv && localStorage.getItem("table") !== "source";
+    // An SVG shows as a picture unless the bar's SVG toggle was turned off (remembered).
+    const picture = Boolean(tab) && isImage(tab.name), svgToggle = picture && isSvg(tab.name) && Boolean(tab.state);
+    const asPicture = picture && !(svgToggle && localStorage.getItem("svg") === "source");
     this.rowPaths = [];
     const rows = this.rows("", 0, [], t);
     const crumb = this.crumb = this.crumbFolder();
@@ -487,7 +545,7 @@ export default class Files extends View {
           .child(this.tabStrip(t, tab))
           .when(Boolean(tab?.partial), el => el.child(div().id("files-partial").flex_none().text_size(11).text_color(t.blocked)
             .tooltip("This file is over 8 MiB. Only the rows in its first 8 MiB are loaded, and sorting covers only those.").child("first 8 MiB")))
-          .when(Boolean(tab?.readonly && tab.state && !asTable), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+          .when(Boolean(tab?.readonly && tab.state && !asTable && !asPicture), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
             .tooltip(tab.on ? "Files on another machine cannot be saved from here" : "Only part of this file is loaded").child("read-only")))
           .when(Boolean(tab?.dirty), el => el.child(div().id("files-save").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).tooltip("Save (Ctrl+S)")
@@ -502,11 +560,17 @@ export default class Files extends View {
             .when(asTable, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { localStorage.setItem("table", asTable ? "source" : "table"); cx.notify(); })
             .child("Table")))
+          .when(asPicture && Boolean(tab.picture?.width), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
+            .child(`${Math.round(tab.picture.width)} × ${Math.round(tab.picture.height)}`)))
+          .when(svgToggle, el => el.child(div().id("files-svg-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
+            .text_size(11).items_center().flex().tooltip(asPicture ? "Show the source, to edit it" : "Show as a picture")
+            .when(asPicture, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { localStorage.setItem("svg", asPicture ? "source" : "picture"); cx.notify(); })
+            .child("SVG")))
         )
         .child(asTable ? tableView(this, t, tab, cx)
-          : md && rendered
-          ? div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).text_size(13).text_color(t.foreground)
-            .child(TextView.markdown(`files-md-${tab.id}`, tab.state.value()).selectable(true))
+          : asPicture ? pictureView(t, tab.picture, cx)
+          : md && rendered ? this.markdown(t, tab, cx)
           : tab?.state
           ? Editor.new(tab.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
           : div().p(12).text_color(t.dim).child(tab?.error || "Loading file…"))));

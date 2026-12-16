@@ -2,6 +2,7 @@
 
 ## 2026-12-15
 
+- Picture files open as pictures in the Files panel, and rendered Markdown shows local pictures.
 - `Ctrl+P` file search: new `find-file` mod, and a search icon in the Files header.
 - CSV and TSV files open as a table with sorting, column resizing and cell copy.
 
