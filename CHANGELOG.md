@@ -2,6 +2,13 @@
 
 ## 2026-12-16
 
+- The Files tree starts with a row for its root folder, which folds like any other. The header no longer repeats its name.
+- Right-click in the Files tree opens a menu: New File and New Directory, which ask for the name in the tree,
+  Copy Path, and Delete File or Delete Directory. Before, it copied the path at once.
+- Deleted files go to the trash. A directory with anything in it asks first.
+- `Delete` deletes the file clicked in the tree. A click on a file now gives the tree the keyboard; `Esc` or a click
+  in the terminal gives it back.
+- A right-click on the empty space below the tree opens the root folder's menu.
 - File tabs belong to the space they were opened in: switching spaces switches the tabs, and going back brings them back.
 - A pin on a file tab shows that file in every space. Unpinned, it stays only in the space it was pinned from.
 - Renamed the `files-split` mod to `files-panel`. After `./install.sh --update`, remove

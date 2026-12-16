@@ -13,8 +13,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   then its rows. Only the selected row is filled.
 - **Top bar, 46 px:** new-tab `+`, the Files and Changes buttons, window buttons. No tabs.
 - **Main panel:** the shown tab. Each pane has a 32 px header.
-- **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with the
-  folder name and a search icon, a 22 px folder line, a tree with 28 px rows, a divider that drags (15%
+- **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with a
+  search icon, a 22 px folder line (empty while the root row is in view), a tree with 28 px rows that starts with
+  the root folder, a divider that drags (15%
   to 85%), a 30 px tab strip and the preview.
 - **File search:** a popup centered at the top of the Files panel, as wide as fits in it up to 640 px (at the
   top of the window when the panel is hidden), with an input, up to 12 visible rows of 30 px (icon, name,
@@ -40,7 +41,14 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Files:** a click opens a tab. A dot marks unsaved edits, `Ctrl+S` or Save writes, closing an edited tab
   takes a second click. `.md` is rendered unless `MD` is off. `.csv` and `.tsv` are tables unless `Table`
   is off: header click sorts up, down, then file order; header edges resize; right-click copies a cell;
-  the header and row numbers stay in view. Right-click in the tree copies the path. Picture files show
+  the header and row numbers stay in view. Right-click in the tree opens a menu: New File,
+  New Directory (both in that folder, or beside that file), Copy Path, and Delete File or Delete Directory (not on
+  the root row). `Delete` deletes the file last clicked in the
+  tree, while it is marked there and the tree has the keyboard; a click on a file gives it that, `Esc` gives it back
+  to the terminal. The empty space below the tree has the root row's menu. On another machine there is only Copy Path. Delete moves to the trash (`gio`) and closes the tabs of
+  what is gone, except those with unsaved edits. It asks first for a directory with anything in it, and before
+  deleting for good when the trash cannot be used. The first two show
+  a name box in the tree: `Enter` creates it, and opens a new file's source, `Esc` cancels, a taken name is refused. Picture files show
   centered, shrunk to fit and never enlarged, with their size in the bar; `.svg` has an `SVG` toggle for the
   source. Rendered Markdown shows local pictures, and a click on one opens it in a tab.
 - **`Ctrl+P`:** opens the search, and closes it again. With nothing typed it lists recent files and starts on
@@ -63,7 +71,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   (`terminal.park`, then `hc label`) and sets `side-tree.unfold` (`{space, at}`).
 - `find-file` hands a file over in shared `files-panel.open` (`{path, on, at}`) and reads
   `files-panel.recent`.
-- Programs: `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
+- Programs: `gio` (for the trash), `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
   `cksum`, `ln`, `hc label`, `hc exec`.
 - Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-panel`).
 
@@ -92,6 +100,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A row dropped on the right half of the main panel becomes a split there, and its move-out button puts it back.
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
+- Right-click on the root row, New File, a name, `Enter`: the empty file is in the root folder and open for typing. The
+  same name again is refused and the file is left alone. New Directory does the same with a folder.
+- Delete Directory on a folder with a file in it asks first, and Cancel leaves it. On an empty one it does not ask.
 - A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
 - Files open in one space are gone from the tab strip in another, and back on return. A pinned one is in both,
   and unpinned from the other space it is left only in the first.

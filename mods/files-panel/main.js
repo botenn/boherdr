@@ -1,12 +1,13 @@
 // Changed from Herdr app 0.1.21's defaults/mods/files/main.js (Apache 2.0). See README.md.
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { spaces, machines, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, checking, nextCommand } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { spaces, machines, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, openOverlay, checking, nextCommand } from "herdr";
 import { isTable } from "./csv.js";
 import { tableView, dragColumn } from "./table.js";
 import { isImage, isSvg, pictureFiles, dropOldPictures, splitMarkdown } from "./images.js";
 import { pictureView, inlinePicture } from "./picture.js";
+import { RowMenu, toTrash } from "./menu.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -65,6 +66,8 @@ function closed(space) {
   return machines().some(m => (m.name ?? null) === machine && m.layout === "ready") && !spaces().some(s => s.id === space);
 }
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+// The name box's place in rowPaths: no file can have this name.
+const boxPath = dir => dir ? `${dir}/\0` : "\0";
 // A file opened from a terminal link (link.js) outside the shown folder keeps its absolute path.
 const absolute = path => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
@@ -113,6 +116,9 @@ async function directory(path, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    // Opened as a row's right-click menu. The props come from props(), not from init's argument.
+    const menu = props()?.menu;
+    if (menu) { this.menu = new RowMenu(menu, cx); return; }
     this.saved = new Map();
     // Share of the panel below the header that the tree takes while a preview is open.
     const split = Number(localStorage.getItem("split"));
@@ -123,7 +129,9 @@ export default class Files extends View {
     this.tabs = []; this.active = new Map(); this.space = null; this.tabCount = 0;
     this.assets = new Map(); // Pictures by what image() takes, with their sizes.
     // The tree's scroll position, for the folder line under the header (crumbFolder).
-    this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = "";
+    // `picked` is the file last clicked in the tree, which the Delete key deletes.
+    this.treeFocus = cx.focus_handle(); this.picked = null;
+    this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = null;
     // Scrolling does not re-render a mod, so look at the position a few times a second.
     cx.timer.every(150, cx => { if (window()?.visible !== false && this.crumbFolder() !== this.crumb) cx.notify(); });
     this.refresh(cx);
@@ -193,11 +201,12 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders });
+        this.saved.set(this.context.key, { folders: this.folders, folded: this.folded });
+        this.endNaming(cx);
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders); this.folded = Boolean(saved?.folded);
       this.pending = new Set(); this.marks = {}; this.error = null; this.limited = false;
       this.loading = false;
     }
@@ -227,7 +236,11 @@ export default class Files extends View {
         const dirtyAtListing = context.dirtyAt;
         for (const path of ["", ...this.folders]) {
           if (!this.current(context)) return;
-          await this.loadFolder(path, context);
+          try { await this.loadFolder(path, context); }
+          catch (e) {
+            if (!path) throw e;
+            this.folders.delete(path); this.entries.delete(path); // An open folder that was deleted.
+          }
         }
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
         if (!this.current(context)) return;
@@ -261,8 +274,10 @@ export default class Files extends View {
     });
   }
 
+  // "" is the root row. Folding it keeps the folders under it as they are.
   toggle(path, cx) {
-    if (this.folders.has(path)) {
+    if (!path) this.folded = !this.folded;
+    else if (this.folders.has(path)) {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
         this.folders.delete(folder);
         this.entries.delete(folder);
@@ -280,6 +295,76 @@ export default class Files extends View {
       }
     }
     cx.notify();
+  }
+
+  // Shows an empty name box at the top of a folder ("" is the root), for a new file or folder.
+  nameNew(dir, folder, cx) {
+    const context = this.context;
+    cx.spawn(async cx => {
+      await cx.sleep(50); // The menu gives the keyboard back as it closes: take it after that.
+      if (!this.current(context)) return;
+      this.endNaming(cx);
+      if (dir ? !this.folders.has(dir) : this.folded) this.toggle(dir, cx);
+      const naming = this.naming = { dir, folder, input: InputState.new({ placeholder: folder ? "Directory name" : "File name" }), error: null };
+      naming.input.on("change", (_e, cx) => { if (naming.error) { naming.error = null; cx.notify(); } });
+      naming.input.on("submit", (_e, cx) => this.create(naming, cx));
+      naming.input.on("blur", (_e, cx) => { if (this.naming === naming && !naming.input.value().trim()) this.endNaming(cx); });
+      naming.input.focus();
+      cx.notify();
+      await cx.sleep(50); // Drawn by now, so its row is known.
+      const at = this.rowPaths.indexOf(boxPath(dir));
+      if (this.naming === naming && at >= 0) { this.scroll.scroll_to_item(at); cx.notify(); }
+    });
+  }
+
+  endNaming(cx) {
+    const naming = this.naming;
+    if (!naming) return;
+    this.naming = null;
+    cx.spawn(async cx => { await cx.sleep(1); naming.input.blur(); naming.input.release(); });
+    cx.notify();
+  }
+
+  create(naming, cx) {
+    if (this.naming !== naming || naming.saving) return;
+    const name = naming.input.value().trim(), { dir, folder } = naming, context = this.context;
+    if (!name) { this.endNaming(cx); return; }
+    if (/[\\/]/.test(name) || name === "." || name === "..") { naming.error = "Type one name, without slashes"; cx.notify(); return; }
+    const path = dir ? `${dir}/${name}` : name, full = under(this.root, path);
+    naming.saving = true;
+    cx.spawn(async cx => {
+      try {
+        // Both are refused when the name is taken.
+        if (folder) {
+          const made = await exec("mkdir", ["--", full]);
+          if (made.code !== 0) throw new Error(made.stderr.trim() || "Cannot create this folder");
+        } else await writeTextFile(full, "", null);
+      } catch (e) {
+        naming.saving = false;
+        naming.error = /stale|match|changed|exist/i.test(String(e)) ? `${name} already exists` : String(e);
+        // The box is gone when the space changed meanwhile.
+        if (this.naming !== naming) notify({ title: `${name} was not created`, body: naming.error, level: "error" });
+        cx.notify();
+        return;
+      }
+      if (this.naming === naming) this.endNaming(cx);
+      if (!this.current(context)) return;
+      await this.loadFolder(dir, context).catch(() => {}); // The next refresh lists it otherwise.
+      if (!this.current(context)) return;
+      if (folder) {
+        cx.notify();
+        await cx.sleep(50); // Drawn by now, so its row is known.
+        const at = this.rowPaths.indexOf(path);
+        if (at >= 0) { this.scroll.scroll_to_item(at); cx.notify(); }
+        return;
+      }
+      await cx.sleep(20); // After the box gave up the keyboard.
+      this.open(full, null, cx);
+      const tab = this.tab();
+      // An empty file has nothing to render: show its source, with the cursor in it.
+      if (tab) { tab.fresh = true; tab.state?.focus(); }
+      cx.notify();
+    });
   }
 
   tab() { return this.shownTabs().find(tab => tab.id === this.active.get(this.space)) ?? null; }
@@ -400,6 +485,7 @@ export default class Files extends View {
         const t = theme(), ext = tab.name.includes(".") ? tab.name.split(".").pop() : "txt";
         tab.state = EditorState.new({ language: LANG[ext] ?? ext, readonly: tab.readonly, value,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        if (tab.fresh && this.tab() === tab) tab.state.focus();
         tab.state.on("change", (_e, cx) => {
           const dirty = !tab.readonly && tab.state.value() !== tab.saved;
           if (dirty !== tab.dirty) { tab.dirty = dirty; tab.confirm = false; cx.notify(); }
@@ -479,6 +565,19 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // After a delete: closes the tabs of what is gone, except those with unsaved edits.
+  forget(path, cx) {
+    const gone = full => full === path || full.startsWith(path + "/"), shown = this.tab();
+    for (const tab of this.tabs.filter(tab => !tab.on && !tab.dirty && gone(tab.full))) this.drop(tab);
+    for (const folder of [...this.folders]) if (gone(under(this.root, folder))) { this.folders.delete(folder); this.entries.delete(folder); }
+    if (this.naming?.dir && gone(under(this.root, this.naming.dir))) this.endNaming(cx);
+    const next = this.shownTabs()[0];
+    if (shown && !this.tabs.includes(shown) && next) this.reveal(next, cx);
+    else this.remember();
+    if (this.context) this.context.catchUp = true; // refreshIfDue lists the folder again.
+    cx.notify();
+  }
+
   drop(tab) {
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     tab.state?.release(); tab.rowScroll?.release();
@@ -507,38 +606,95 @@ export default class Files extends View {
     }));
   }
 
-  // The folder that the tree's top visible row is in, as a tree path ("" at the top level).
+  // The folder that the tree's top visible row is in, as a tree path ("" is the root), or null
+  // while the root's own row is at the top.
   // Every row is 28 px high, under the list's 6 px padding.
   crumbFolder() {
-    if (!this.rowPaths.length) return "";
+    if (!this.rowPaths.length) return null;
     const at = Math.floor((this.scroll.offset().y - 6 + 14) / 28);
     const path = this.rowPaths[Math.min(Math.max(at, 0), this.rowPaths.length - 1)];
+    if (!path) return null;
     return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   }
 
+  rootName() { return this.root?.split(/[\\/]/).filter(Boolean).pop() ?? this.root ?? ""; }
+
+  // The right-click menu of a row (menu.js). `path` "" is the root.
+  openMenu(path, dir) {
+    if (!this.root) return;
+    // Files on another machine cannot be written from here.
+    openOverlay({ mod: "files-panel", kind: "popup", width: 200, props: { menu: {
+      path: path ? under(this.root, path) : this.root, root: this.root, dir: dir ? path : path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+      folder: dir, create: !this.on, remove: !this.on && Boolean(path) } } });
+  }
+
+  // Keys while the tree has the keyboard, which a click on a file gives it. Keys typed in the name
+  // box come through here too, so check that the tree itself has it.
+  treeKey(e, cx) {
+    if (this.naming || !this.treeFocus.is_focused()) return;
+    if (e.keystroke === "delete" && !e.is_held) this.deletePicked(cx);
+    else if (e.keystroke === "escape") { const pane = focused()?.pane; if (pane) run("pane.focus", { pane }); }
+    else return;
+    cx.stop_propagation();
+  }
+
+  // Only the clicked file that is still marked in the tree. The next file that shows after a delete
+  // was not clicked, so pressing Delete again leaves it alone.
+  deletePicked(cx) {
+    const path = this.picked;
+    if (!path || path !== this.shown || this.on) return;
+    this.picked = null;
+    cx.spawn(async cx => {
+      if (await toTrash(path)) this.forget(path, cx);
+      else openOverlay({ mod: "files-panel", kind: "dialog", width: 320, props: { menu: { path, forever: true } } });
+    });
+  }
+
+  // One row of the tree. `path` "" is the root.
+  row(path, name, dir, open, depth, t) {
+    const full = path ? under(this.root, path) : this.root, mark = path && this.marks[full];
+    this.rowPaths.push(path);
+    return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(!dir && this.shown === full, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (dir) { this.toggle(path, cx); return; }
+        this.show(path, cx);
+        this.picked = full; this.treeFocus.focus(); // For the Delete key (treeKey).
+      })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu(path, dir); })
+      .child(dir ? svg(`mods/files-panel/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+      .child(svg(`mods/files-panel/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().child(name))
+      .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
+  }
+
+  // The box for a new file's or folder's name, as high as a row (crumbFolder counts on it).
+  nameRow(depth, t) {
+    const { dir, folder, input, error } = this.naming;
+    this.rowPaths.push(boxPath(dir));
+    return h_flex().id("files-new").h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center()
+      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.endNaming(cx); } })
+      .child(div().w(12).flex_none())
+      .child(svg(`mods/files-panel/${folder ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+      .child(h_flex().flex_1().min_w(0).h(24).px(6).items_center().rounded(5).border_1().border_color(error ? t.blocked : t.accent)
+        .child(Input.new(input).flex_1().h_full().text_size(13).text_color(t.foreground)))
+      .when(Boolean(error), el => el.child(div().id("files-new-error").max_w(170).flex_none().truncate().text_size(11).text_color(t.blocked).tooltip(error).child(error)));
+  }
+
   rows(prefix, depth, out, t) {
+    if (this.naming?.dir === prefix) out.push(this.nameRow(depth, t));
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
-      this.rowPaths.push(path);
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(!entry.dir && this.shown === under(this.root, path), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .on_mouse_down("right", (_e, cx) => {
-          const absolute = under(this.root, path);
-          cx.stop_propagation(); cx.write_to_clipboard(absolute);
-          notify({ title: "Path copied", body: absolute, timeout: 2000 });
-        })
-        .child(entry.dir ? svg(`mods/files-panel/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/files-panel/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      out.push(this.row(path, entry.name, entry.dir, open, depth, t));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;
   }
 
   render(cx) {
+    if (this.menu) return this.menu.render();
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     this.followSpace(cx);
@@ -548,6 +704,18 @@ export default class Files extends View {
       this.linked = link.at;
       // The value is persisted: an older one is a click from before a restart or a reload.
       if (Date.now() - link.at < 10000) this.open(link.path, link.on ?? null, cx);
+    }
+    // "New File" or "New Directory" picked in a row's menu (menu.js).
+    const wanted = shared("files-panel.new");
+    if (wanted && wanted.at !== this.wanted) {
+      this.wanted = wanted.at;
+      if (Date.now() - wanted.at < 10000 && wanted.root === this.root && !this.on) this.nameNew(wanted.dir, Boolean(wanted.folder), cx);
+    }
+    // A file or folder deleted from that menu.
+    const deleted = shared("files-panel.deleted");
+    if (deleted && deleted.at !== this.deletedAt) {
+      this.deletedAt = deleted.at;
+      if (Date.now() - deleted.at < 10000) this.forget(deleted.path, cx);
     }
     const t = theme();
     const tab = this.tab();
@@ -560,17 +728,18 @@ export default class Files extends View {
     const gap = tab ? Number(layoutOptions()?.pane_gaps) || 0 : 0;
     // Markdown files preview rendered unless the bar's MD toggle was turned off (remembered).
     const md = Boolean(tab?.state) && /\.(md|markdown)$/i.test(tab.name);
-    const rendered = localStorage.getItem("md") !== "source";
+    const rendered = localStorage.getItem("md") !== "source" && !tab?.fresh;
     // CSV and TSV files show as a table unless the bar's Table toggle was turned off (remembered).
-    const csv = Boolean(tab?.state) && isTable(tab.name), asTable = csv && localStorage.getItem("table") !== "source";
+    const csv = Boolean(tab?.state) && isTable(tab.name), asTable = csv && localStorage.getItem("table") !== "source" && !tab.fresh;
     // An SVG shows as a picture unless the bar's SVG toggle was turned off (remembered).
     const picture = Boolean(tab) && isImage(tab.name), svgToggle = picture && isSvg(tab.name) && Boolean(tab.state);
-    const asPicture = picture && !(svgToggle && localStorage.getItem("svg") === "source");
+    const asPicture = picture && !(svgToggle && (tab.fresh || localStorage.getItem("svg") === "source"));
     this.rowPaths = [];
-    const rows = this.rows("", 0, [], t);
+    const rows = this.root ? [this.row("", this.rootName(), true, !this.folded, 0, t)] : [];
+    if (this.root && !this.folded) this.rows("", 1, rows, t);
     const crumb = this.crumb = this.crumbFolder();
     // The whole path, dropping folders from the left when the panel is too narrow for it.
-    const parts = crumb ? crumb.split("/") : [], room = Math.max(12, Math.floor(((this.width || 368 * zoom) / zoom - 28) / 6.6));
+    const parts = crumb === null ? [] : [this.rootName(), ...crumb.split("/").filter(Boolean)], room = Math.max(12, Math.floor(((this.width || 368 * zoom) / zoom - 28) / 6.6));
     let crumbText = parts.join(" / ");
     for (let cut = 1; crumbText.length > room && cut < parts.length; cut++) crumbText = "… / " + parts.slice(cut).join(" / ");
     const endDrag = () => { if (this.drag) { this.drag = false; localStorage.setItem("split", String(this.split)); } };
@@ -596,16 +765,19 @@ export default class Files extends View {
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? ""))
+        .child(div().flex_1())
         .child(div().id("files-find").p(4).flex_none().rounded(5).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Find a file (Ctrl+P)").on_click(() => run("mod.open", { name: "find-file" }))
           .child(svg("mods/workspace-chrome/search.svg").size(14).text_color(t.muted))))
       .when(Boolean(this.root), el => el.child(h_flex().id("files-crumb").h(22).flex_none().px(14).items_center().text_size(11.5).text_color(t.muted)
-        .when(Boolean(crumb), el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).tooltip(`${crumb} · click to scroll to this folder`)
+        .when(crumb !== null, el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).tooltip(`${crumb || this.rootName()} · click to scroll to this folder`)
           .on_click((_e, cx) => { this.scroll.scroll_to_item(this.rowPaths.indexOf(crumb)); cx.notify(); }))
         .child(div().min_w(0).truncate().child(crumbText))))
-      .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(rows)
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+      .child(v_flex().id("files-tree").flex_1().min_h(0).track_focus(this.treeFocus).on_key_down((e, cx) => this.treeKey(e, cx))
+        // Rows stop their own right-clicks: this is the empty space under them.
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openMenu("", true); })
+        .overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(rows)
+        .when(Boolean(this.error) || (!this.folded && !this.naming && !this.entries.get("")?.length), el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       // The preview sits below the tree; drag the handle between them to resize.
       .when(Boolean(tab), el => el.child(div().id("files-panel-handle").h(gap || 5).flex_none().cursor_row_resize()
@@ -626,19 +798,19 @@ export default class Files extends View {
           .when(md, el => el.child(div().id("files-md-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().tooltip(rendered ? "Show Markdown source" : "Render Markdown")
             .when(rendered, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { localStorage.setItem("md", rendered ? "source" : "rendered"); cx.notify(); })
+            .on_click((_e, cx) => { tab.fresh = false; localStorage.setItem("md", rendered ? "source" : "rendered"); cx.notify(); })
             .child("MD")))
           .when(csv, el => el.child(div().id("files-table-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().tooltip(asTable ? "Show the source, to edit it" : "Show as a table")
             .when(asTable, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { localStorage.setItem("table", asTable ? "source" : "table"); cx.notify(); })
+            .on_click((_e, cx) => { tab.fresh = false; localStorage.setItem("table", asTable ? "source" : "table"); cx.notify(); })
             .child("Table")))
           .when(asPicture && Boolean(tab.picture?.width), el => el.child(div().flex_none().text_size(11).text_color(t.dim)
             .child(`${Math.round(tab.picture.width)} × ${Math.round(tab.picture.height)}`)))
           .when(svgToggle, el => el.child(div().id("files-svg-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().tooltip(asPicture ? "Show the source, to edit it" : "Show as a picture")
             .when(asPicture, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { localStorage.setItem("svg", asPicture ? "source" : "picture"); cx.notify(); })
+            .on_click((_e, cx) => { tab.fresh = false; localStorage.setItem("svg", asPicture ? "source" : "picture"); cx.notify(); })
             .child("SVG")))
         )
         .child(asTable ? tableView(this, t, tab, cx)
