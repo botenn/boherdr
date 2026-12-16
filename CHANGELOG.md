@@ -2,6 +2,8 @@
 
 ## 2026-12-16
 
+- File tabs belong to the space they were opened in: switching spaces switches the tabs, and going back brings them back.
+- A pin on a file tab shows that file in every space. Unpinned, it stays only in the space it was pinned from.
 - Renamed the `files-split` mod to `files-panel`, to match what the README calls it. After `./install.sh --update`, remove
   `mods/files-split` and the `mod:files-split` section of `keys.json` from `~/.config/herdr-app` by hand.
 - Rewrote the README around what you can do with the layout. The mods are now one table near the end.

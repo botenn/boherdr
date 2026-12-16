@@ -18,7 +18,7 @@ Drop any terminal onto a side of the main panel to see it next to the others. On
 
 ## Check the work without leaving
 
-Press `Ctrl+P` to find a file, or `Ctrl`+ click a path that an agent printed. Read rendered Markdown, look at images and sort CSV tables. Make a quick edit and save it with `Ctrl+S`.
+Press `Ctrl+P` to find a file, or `Ctrl`+ click a path that an agent printed. Read rendered Markdown, look at images and sort CSV tables. Make a quick edit and save it with `Ctrl+S`. Each space keeps its own open files, and a pinned file shows in all of them.
 
 ![Ctrl+P with "water" typed, and five matching files](images/find-file.png)
 

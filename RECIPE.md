@@ -33,6 +33,10 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Pane header:** `×` closes the pane and ends its program. In a split, the button before it (an arrow out of
   a box) moves the terminal to a row of its own in the tree, running, in the space it came from, and unfolds
   that space.
+- **File tabs** belong to the space they were opened in. Switching spaces shows that space's tabs and the file
+  it last showed. The pin on a tab puts it first in every space; a pinned file that is in view when the space
+  changes stays in view. Unpinned from any space, it stays only in the one it was pinned from, or in the shown
+  one if that is closed. Closing a space closes its tabs, but one with unsaved edits moves to the shown space.
 - **Files:** a click opens a tab. A dot marks unsaved edits, `Ctrl+S` or Save writes, closing an edited tab
   takes a second click. `.md` is rendered unless `MD` is off. `.csv` and `.tsv` are tables unless `Table`
   is off: header click sorts up, down, then file order; header edges resize; right-click copies a cell;
@@ -89,5 +93,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
 - A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
+- Files open in one space are gone from the tab strip in another, and back on return. A pinned one is in both,
+  and unpinned from the other space it is left only in the first.
 - A PNG opens as a picture, and a `.md` with `![x](that.png)` shows it.
 - `Ctrl+P`, part of a name, `Enter` opens that file from inside a terminal, with the Files panel hidden.

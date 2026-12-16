@@ -2,7 +2,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, checking, nextCommand } from "herdr";
+import { spaces, machines, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, notify, layoutOptions, shared, setShared, run, checking, nextCommand } from "herdr";
 import { isTable } from "./csv.js";
 import { tableView, dragColumn } from "./table.js";
 import { isImage, isSvg, pictureFiles, dropOldPictures, splitMarkdown } from "./images.js";
@@ -59,6 +59,11 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
+// Closed for good: its machine lists its spaces and this one is not there. An offline machine's spaces are not closed.
+function closed(space) {
+  const machine = space.includes("/") ? space.split("/")[0] : null;
+  return machines().some(m => (m.name ?? null) === machine && m.layout === "ready") && !spaces().some(s => s.id === space);
+}
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 // A file opened from a terminal link (link.js) outside the shown folder keeps its absolute path.
 const absolute = path => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
@@ -113,8 +118,9 @@ export default class Files extends View {
     const split = Number(localStorage.getItem("split"));
     this.split = split >= 0.15 && split <= 0.85 ? split : 0.5;
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
-    // Open files, as tabs over the preview. They stay open when the tree follows another folder.
-    this.tabs = []; this.active = null;
+    // Open files of every space, as tabs over the preview. Only those of the shown space are drawn
+    // (shownTabs), and pinned ones, which every space shows. `active` has the shown tab's id for each space, which can be a pinned one; null stands for "no space yet".
+    this.tabs = []; this.active = new Map(); this.space = null; this.tabCount = 0;
     this.assets = new Map(); // Pictures by what image() takes, with their sizes.
     // The tree's scroll position, for the folder line under the header (crumbFolder).
     this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = "";
@@ -126,12 +132,13 @@ export default class Files extends View {
     dropOldPictures();
     try {
       const kept = JSON.parse(localStorage.getItem("tabs") || "null");
-      this.restoring = true;
-      for (const f of kept?.files ?? []) this.open(f.full, f.on ?? null, cx);
-      if (this.tabs.some(tab => tab.id === kept?.active)) this.active = kept.active;
+      // Files are read when they are first shown (followSpace, reveal). A list from before tabs
+      // belonged to spaces has no `space`, and names the shown file in `active`.
+      const tabs = (kept?.files ?? []).map(f => Object.assign(this.add(f.full, f.on ?? null, f.space ?? null), { pinned: Boolean(f.pinned) }));
+      const before = tabs.find(tab => kept.active === JSON.stringify([tab.on, tab.full]));
+      if (before) this.active.set(null, before.id);
+      for (const [space, at] of Array.isArray(kept?.active) ? kept.active : []) if (tabs[at]) this.active.set(space, tabs[at].id);
     } catch {}
-    this.restoring = false;
-    this.remember();
     // keys.json "mod:files-panel": { "ctrl-s": "files-panel.save" }
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); cx.notify(); } });
   }
@@ -275,18 +282,66 @@ export default class Files extends View {
     cx.notify();
   }
 
-  tab() { return this.tabs.find(tab => tab.id === this.active) ?? null; }
+  tab() { return this.shownTabs().find(tab => tab.id === this.active.get(this.space)) ?? null; }
+  // Pinned tabs first, then the shown space's own.
+  shownTabs() { return [...this.tabs.filter(tab => tab.pinned), ...this.tabs.filter(tab => !tab.pinned && tab.space === this.space)]; }
+  find(full, on) { return this.shownTabs().find(tab => tab.full === full && tab.on === on); }
+
+  // Pins a tab to every space, or leaves it only in the space that it was pinned from. The shown
+  // space takes it when that one is closed.
+  pin(tab, cx) {
+    tab.pinned = !tab.pinned;
+    if (!tab.pinned) {
+      if (tab.space === null || closed(tab.space)) tab.space = this.space;
+      const next = this.tab() ?? this.shownTabs()[0];
+      if (next && next.id !== this.active.get(this.space)) this.reveal(next, cx);
+    } else {
+      // The pinned tab takes the place of the file's tabs in other spaces, except those with unsaved edits.
+      for (const twin of this.tabs.filter(other => other !== tab && other.full === tab.full && other.on === tab.on && !other.dirty)) {
+        for (const [space, id] of this.active) if (id === twin.id) this.active.set(space, tab.id);
+        this.drop(twin);
+      }
+    }
+    this.remember();
+    cx.notify();
+  }
+
+  // Switches to the shown space's tabs, and clears up after closed spaces.
+  followSpace(cx) {
+    const space = location().space;
+    if (!space) return;
+    const visiting = space !== this.space, before = this.tab();
+    this.space = space;
+    // A pinned file that is being looked at stays in view.
+    if (visiting && before?.pinned) this.active.set(space, before.id);
+    const stray = this.tabs.filter(tab => !tab.pinned && (tab.space === null || (tab.space !== space && closed(tab.space))));
+    for (const tab of stray) {
+      // Unsaved edits of a closed space move here, so that they are not lost.
+      if (tab.dirty || (tab.space === null && !this.find(tab.full, tab.on))) tab.space = space;
+      else this.drop(tab);
+    }
+    const moved = stray.filter(tab => tab.space === space);
+    if (moved.length && !this.tab()) this.active.set(space, (moved.find(tab => tab.id === this.active.get(null)) ?? moved[0]).id);
+    if (!visiting && !stray.length) return;
+    for (const id of [...this.active.keys()]) if (id === null || (id !== space && closed(id))) this.active.delete(id);
+    const tab = this.tab() ?? this.shownTabs()[0];
+    if (tab) this.reveal(tab, cx);
+    else this.remember();
+  }
 
   remember() {
-    if (checking() || this.restoring) return;
-    localStorage.setItem("tabs", JSON.stringify({ active: this.active, files: this.tabs.map(tab => ({ full: tab.full, on: tab.on })) }));
-    // For the find-file mod: the last files shown, newest first, then open tabs not shown since.
-    const ids = new Set(), recent = [], old = shared("files-panel.recent") ?? [];
-    for (const file of [...[this.tab()].filter(Boolean), ...old, ...this.tabs]) {
+    if (checking()) return;
+    localStorage.setItem("tabs", JSON.stringify({
+      files: this.tabs.map(tab => ({ full: tab.full, on: tab.on, space: tab.space, pinned: tab.pinned })),
+      active: [...this.active].map(([space, id]) => [space, this.tabs.findIndex(tab => tab.id === id)]),
+    }));
+    // For the find-file mod: the last files shown, newest first, then this space's tabs not shown since.
+    const ids = new Set(), recent = [], old = shared("files-panel.recent") ?? [], tabs = this.shownTabs();
+    for (const file of [...[this.tab()].filter(Boolean), ...old, ...tabs]) {
       const { full, on = null } = file, id = JSON.stringify([on, full]);
       if (ids.has(id)) continue;
       ids.add(id);
-      const open = this.tabs.some(tab => tab.id === id);
+      const open = tabs.some(tab => tab.full === full && tab.on === on);
       if (open || recent.length < 30) recent.push({ full, on, open });
     }
     if (JSON.stringify(recent) !== JSON.stringify(old)) setShared("files-panel.recent", recent);
@@ -295,12 +350,18 @@ export default class Files extends View {
   // A file clicked in the tree.
   show(path, cx) { this.open(under(this.root, path), this.on ?? null, cx); }
 
-  // Shows the file's tab, opening one if it has none. A tab without unsaved edits re-reads its file.
-  open(full, on, cx) {
-    const id = JSON.stringify([on, full]);
-    let tab = this.tabs.find(tab => tab.id === id);
-    if (!tab) { tab = { id, full, on, name: full.split(/[\\/]/).pop(), state: null, saved: null, dirty: false, error: null }; this.tabs.push(tab); }
-    this.active = id;
+  // Shows the file's tab in the shown space, opening one if it has none.
+  open(full, on, cx) { this.reveal(this.find(full, on) ?? this.add(full, on, this.space), cx); }
+
+  add(full, on, space) {
+    const tab = { id: `tab-${this.tabCount++}`, full, on, space, pinned: false, name: full.split(/[\\/]/).pop(), state: null, saved: null, dirty: false, error: null };
+    this.tabs.push(tab);
+    return tab;
+  }
+
+  // A tab without unsaved edits re-reads its file.
+  reveal(tab, cx) {
+    this.active.set(this.space, tab.id);
     for (const other of this.tabs) other.confirm = false;
     this.remember();
     if (!tab.dirty && !tab.loading) this.load(tab, cx);
@@ -410,23 +471,34 @@ export default class Files extends View {
   // Closing a tab with unsaved edits takes a second click.
   close(tab, cx) {
     if (tab.dirty && !tab.confirm) { tab.confirm = true; cx.notify(); return; }
-    const at = this.tabs.indexOf(tab);
-    this.tabs.splice(at, 1);
-    tab.state?.release(); tab.rowScroll?.release();
-    if (this.active === tab.id) this.active = (this.tabs[at] ?? this.tabs[at - 1])?.id ?? null;
-    this.remember();
+    const at = this.shownTabs().indexOf(tab), shown = this.tab() === tab;
+    this.drop(tab);
+    const left = this.shownTabs(), next = left[at] ?? left[at - 1];
+    if (shown && next) this.reveal(next, cx); // It may not be read yet.
+    else this.remember();
     cx.notify();
   }
 
+  drop(tab) {
+    this.tabs.splice(this.tabs.indexOf(tab), 1);
+    tab.state?.release(); tab.rowScroll?.release();
+  }
+
   tabStrip(t, tab) {
-    return h_flex().id("files-tabs").flex_1().min_w(0).h_full().gap(2).items_center().overflow_x_scroll().children(this.tabs.map((item, i) => {
+    return h_flex().id("files-tabs").flex_1().min_w(0).h_full().gap(2).items_center().overflow_x_scroll().children(this.shownTabs().map((item, i) => {
       const on = item === tab;
       return h_flex().id(`files-tab-${i}`).h(22).pl(8).pr(4).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
         .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).tooltip(item.full)
-        .on_click((_e, cx) => this.open(item.full, item.on, cx))
+        .on_click((_e, cx) => this.reveal(item, cx))
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); this.close(item, cx); })
         .when(item.dirty, el => el.child(div().size(6).flex_none().rounded_full().bg(t.working)))
         .child(div().max_w(160).truncate().child(item.name))
+        // On the shown tab and on pinned ones.
+        .when(on || item.pinned, el => el.child(div().id(`files-tab-pin-${i}`).p(2).flex_none().rounded(4)
+          .hover(s => s.bg(t.hover)).tooltip(item.pinned ? "Unpin: keep only in the space it was pinned from" : "Pin: show in every space")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.pin(item, cx); })
+          .child(svg("mods/workspace-chrome/pin.svg").size(12).text_color(item.pinned ? t.accent : t.dim))))
         .child(div().id(`files-tab-close-${i}`).px(3).flex_none().rounded(4).text_color(item.confirm ? t.blocked : t.dim)
           .hover(s => s.bg(t.hover).text_color(item.confirm ? t.blocked : t.foreground)).tooltip(item.dirty ? "Unsaved edits: click twice to discard" : "Close")
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -469,6 +541,7 @@ export default class Files extends View {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    this.followSpace(cx);
     // A file link clicked in a terminal (link.js) or a file picked in find-file: open it once, in a tab.
     const link = shared("files-panel.open");
     if (link?.path && link.at !== this.linked) {
