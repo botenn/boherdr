@@ -3,7 +3,7 @@
 One window for many agents: a side tree on the left that holds every space, agent, shell and split, the
 terminal in the middle, and a Files panel on the right that finds, previews and edits files.
 
-![boherdr](preview.png)
+![boherdr](images/preview.png)
 
 ## What you see
 
