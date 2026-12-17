@@ -10,6 +10,8 @@ One sidebar shows every agent and shell, and which ones need you. Your files sta
 
 Agents, shells and splits sit in one tree, grouped by space. Each agent shows whether it is working, blocked or done, and a spinner marks shells that are still running a command.
 
+Open **History** at the bottom of the sidebar for one list of every agent in every space: those that need you, those working, then the latest to reply. Click one to go to it.
+
 ## Drag to reorder or split
 
 Drag an agent, shell or whole space up or down in the sidebar. A line shows where it will land.

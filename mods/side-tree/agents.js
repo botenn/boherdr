@@ -313,7 +313,33 @@ export class AgentList {
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const now = Date.now();
     this.track(list, now);
-    return { list, listed, helpers, nested, status, now };
+    return this.prepared = { list, listed, helpers, nested, status, now };
+  }
+
+  // The History panel: every agent of every space in one list. Those that need you come first, then
+  // those still working, then the rest, newest change first. Call after bySpace(), whose read it uses.
+  historyRows(t, limit) {
+    const { list, status, now } = this.prepared;
+    const titles = labelsFor(list);
+    const tier = state => state === "blocked" ? 2 : state === "working" ? 1 : 0;
+    return list.map(a => ({ a, state: status(a), at: a.since ?? this.changed[a.address].at }))
+      .sort((x, y) => tier(y.state) - tier(x.state) || y.at - x.at || y.a.seq - x.a.seq)
+      .slice(0, limit)
+      .map(({ a, state, at }) => {
+        const { label, detail } = titles.get(a.address);
+        const title = a.pane_name || detail || a.program?.name || label;
+        const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+        return h_flex().id(`history-${a.address}`).h(28).px(8).gap(7).rounded(7).flex_none().items_center()
+          .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+          .tooltip([title, a.space_name, machine].filter(Boolean).join(" · "))
+          .on_click(() => run("pane.focus", { pane: a.pane }))
+          .child(appIcon(a.program, 15, t) ?? div().w(15).flex_none())
+          .child(h_flex().flex_1().min_w(0).items_center().gap(5)
+            .child(div().flex_initial().min_w(0).truncate().text_color(state === "idle" && !a.focused ? t.muted : t.foreground).child(title))
+            .when(Boolean(a.space_name), el => el.child(div().flex_none().max_w(80).truncate().text_color(t.dim).child(`· ${a.space_name}`))))
+          .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(now - at)))
+          .child(mark(t, state));
+      });
   }
 
   // For the space tree: space id -> its agents in tab order. `state` is the agent's status or a

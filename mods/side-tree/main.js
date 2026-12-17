@@ -7,6 +7,9 @@ import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
+// The most agents the History panel lists.
+const HISTORY_LIMIT = 50;
+
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
@@ -26,6 +29,7 @@ export default class SheetSide extends View {
       this.agents.onPress = (source, e) => this.pressRow(source, e);
       this.spaces.onCardMove = (space, cx) => { if (this.drag?.space !== space) this.overTab(null, cx); };
       this.scroll = ScrollHandle.new();
+      this.historyOpen = localStorage.getItem("history.open") === "true";
     }
   }
 
@@ -401,6 +405,28 @@ export default class SheetSide extends View {
         .child(svg("mods/pane/close.svg").size(12))));
   }
 
+  // Below the tree, above the footer: every agent by last activity. Folded, only its heading shows.
+  history(t) {
+    const open = this.historyOpen;
+    const rows = open ? this.agents.historyRows(t, HISTORY_LIMIT) : [];
+    // At most 40% of the column (treeHeight is in window px, zoom included), then it scrolls.
+    const most = this.treeHeight ? Math.max(84, this.treeHeight / (settings()?.zoom || 1) * 0.4) : 280;
+    return v_flex().flex_none().border_t(1).border_color(t.border)
+      .child(h_flex().id("sheet-history-toggle").h(28).mx(8).my(2).px(8).gap(6).flex_none().items_center().rounded(7)
+        .text_size(11.5).font_medium().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+        .tooltip(open ? "Hide history" : "Show all agents by last activity")
+        .on_click((_e, cx) => {
+          this.historyOpen = !open;
+          localStorage.setItem("history.open", String(this.historyOpen));
+          cx.notify();
+        })
+        .child(icon("clock", 13)).child("History").child(div().flex_1())
+        .child(icon(`chevron-${open ? "down" : "right"}`, 13)))
+      .when(open && rows.length === 0, el => el.child(div().px(16).pb(8).text_size(12).text_color(t.dim).child("No agents yet.")))
+      .when(rows.length > 0, el => el.child(v_flex().id("sheet-history").h(Math.min(rows.length * 28 + 6, most)).flex_none()
+        .px(8).pb(6).overflow_y_scrollbar().mode("hover").children(rows)));
+  }
+
   // One list: each space, then its agents and tabs. A collapsed space still lists the agents
   // that are working, need you, or finished unseen ("done" until looked at), pinned ones, and
   // shells with a command running,
@@ -514,6 +540,7 @@ export default class SheetSide extends View {
         .on_mouse_up("left", (_e, cx) => this.spaces.drop(cx))
         .children(spaceRows)
         .when(narrow, el => el.child(div().h(1).my(6).mx(8).flex_none().bg(t.border)).children(this.agents.rows(t, true))))
+      .when(!narrow, el => el.child(this.history(t)))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));

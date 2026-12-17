@@ -2,6 +2,8 @@
 
 ## 2026-12-17
 
+- A History panel at the bottom of the sidebar lists the agents of all spaces and splits: those that need you, then
+  those working, then the rest by last activity. It is folded until you click it, and shows up to 50.
 - Drag an agent, shell or split up or down in the sidebar to reorder it within its space. A line shows where it will land.
 - A dragged space can be dropped anywhere on another space's card, not only on its name, and the line is in the gap
   between the cards.
