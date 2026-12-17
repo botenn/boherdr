@@ -121,6 +121,9 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.moved = false; // the press has been over another space: its release is no click
+    this.listed = []; // the rows as last drawn, worktrees under their checkout
+    this.onCardMove = null; // the view's own drags, told which space's card the pointer is on
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -417,20 +420,64 @@ export class SpaceList {
     return out.filter(r => this.shown.has(r.w.id));
   }
 
+  // Where the pressed space would land with the pointer on `this.over`: that row's place in `listed`
+  // and the edge of it to draw the line on, or null. Worktrees stay under their checkout, so a
+  // checkout passes another one's whole group, and a worktree moves only among its siblings.
+  landing() {
+    const rows = this.listed;
+    const from = rows.findIndex(r => r.w.id === this.pressed);
+    let to = rows.findIndex(r => r.w.id === this.over);
+    if (from < 0 || to < 0 || from === to || (rows[from].w.machine ?? null) !== (rows[to].w.machine ?? null)) return null;
+    const head = i => { while (i > 0 && rows[i].tree) i--; return i; };
+    if (rows[from].tree) {
+      if (!rows[to].tree || head(from) !== head(to)) return null;
+    } else {
+      to = head(to);
+      if (to === from) return null;
+      if (from < to) while (rows[to + 1]?.tree) to++;
+    }
+    return { id: rows[to].w.id, edge: from < to ? "bottom" : "top" };
+  }
+
+  dragOver(id, cx) {
+    if (this.pressed === null || this.over === id) return;
+    this.over = id;
+    if (id !== this.pressed) this.moved = true;
+    cx.notify();
+  }
+
+  drop(cx) {
+    if (this.pressed === null) return;
+    const from = this.pressed, land = this.landing();
+    this.pressed = this.over = null;
+    const index = land ? spaces().findIndex(s => s.id === land.id) : -1;
+    if (index !== -1) run("space.move", { id: from, index: index + 1 });
+    cx.notify();
+  }
+
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed, sp, ms, colors) {
     const rows = this.ordered(sp, ms);
-    const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
+    this.listed = rows;
+    const land = this.landing();
+    const line = (id, gap) => land?.id !== id ? null : div().absolute().left(0).right(0).h(2).rounded(1).bg(t.accent)
+      .when(land.edge === "top", el => el.top(gap)).when(land.edge === "bottom", el => el.bottom(gap));
     // A space's row, then what the tree lists under it.
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
       if (collapsed) return [this.compact(r, t, fill)];
       const below = this.under?.(r);
-      const row = this.row(r, t, fill, fromIndex, sp, below?.selected);
+      const row = this.row(r, t, fill, below ? null : line(r.w.id, 0), below?.selected);
       if (!below) return [row];
       // In the tree each space is a card: its label, then its rows, inside one bordered box.
-      return [v_flex().id(`space-card-${r.w.id}`).flex_none().mt(8).p(2).rounded(10)
-        .border_1().border_color(t.border).bg(t.background).children([row, ...below.rows])];
+      // A dragged space can be dropped anywhere on a card; the line is in the 8 px gap beside it.
+      const mark = line(r.w.id, -6);
+      return [v_flex().id(`space-card-${r.w.id}`).relative().flex_none().mt(8).p(2).rounded(10)
+        .border_1().border_color(t.border).bg(t.background)
+        .when(this.pressed === r.w.id && this.moved, el => el.opacity(0.5))
+        .on_mouse_move((_e, cx) => { this.dragOver(r.w.id, cx); this.onCardMove?.(r.w.id, cx); })
+        .children([row, ...below.rows])
+        .when(Boolean(mark), el => el.child(mark))];
     };
     // Children drawn before the active space's row, -1 when it isn't among `list`.
     const activeOffset = (list, drawn) => {
@@ -553,7 +600,7 @@ export class SpaceList {
 
   // `within`: the selected row is listed under this space. That row carries the highlight then,
   // and the space only reads as its active parent (brighter, heavier name, no fill).
-  row({ w, i, g, tree }, t, fill, fromIndex, sp, within = false) {
+  row({ w, g, tree }, t, fill, line, within = false) {
     const on = w.active;
     const filled = on && !within;
     const emoji = EMOJI.exec(w.name)?.[0];
@@ -571,38 +618,21 @@ export class SpaceList {
       // so it never reads as one of the agent or tab rows under it. Only those rows get a fill.
       .when(Boolean(this.under), (el) => el.h(26))
       .when(!filled, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
-        div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, line => line.bottom(0))
-          .when(fromIndex > i, line => line.top(0)),
-      ))
+      .when(!this.under && this.pressed === w.id && this.moved, (el) => el.opacity(0.5))
+      .when(Boolean(line), (el) => el.child(line))
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
+        this.moved = false;
       })
-      .on_mouse_move((_e, cx) => {
-        if (this.pressed === null) return;
-        const source = sp.find(s => s.id === this.pressed);
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
-        if (this.over !== over) {
-          this.over = over;
-          cx.notify();
-        }
-      })
+      .on_mouse_move((_e, cx) => this.dragOver(w.id, cx))
+      // Only a click ends here. A drag ends in drop(), which the view calls for the whole list.
       .on_mouse_up("left", (_e, cx) => {
-        const from = this.pressed;
-        const over = this.over;
-        this.pressed = null;
-        this.over = null;
-        if (from !== null && over === w.id && from !== w.id) {
-          const index = spaces().findIndex(s => s.id === w.id);
-          if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) {
-          // In the tree a click folds or unfolds the space, as the chevron does; its rows select.
-          if (this.under) this.toggleOpen(w.id);
-          else run("space.select", { id: w.id });
-        }
+        if (this.pressed !== w.id || this.moved) return;
+        this.pressed = this.over = null;
+        // In the tree a click folds or unfolds the space, as the chevron does; its rows select.
+        if (this.under) this.toggleOpen(w.id);
+        else run("space.select", { id: w.id });
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))

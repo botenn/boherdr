@@ -25,11 +25,12 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 
 - **Working:** spinner. **Blocked:** red "Needs you". **Done:** a dot until looked at. **Idle:** a ring.
   A plain shell shows the working spinner while a command runs in it.
-- **Space name:** click folds, drag reorders, right-click opens the menu, hover `+` adds a tab. New spaces
+- **Space name:** click folds, drag reorders (a line in the gap between two cards shows where it lands), right-click opens the menu, hover `+` adds a tab. New spaces
   start folded. A folded space lists working, blocked, done and pinned agents, busy shells, whole splits
   and the shown tab.
 - **Row:** click shows it, double-click renames, right-click opens the menu, hover shows pin and `×`. Pinned
-  rows cannot be closed. Dragged onto the main panel, it splits the shown tab on the side where it is
+  rows cannot be closed. Dragged up or down within its space, it is reordered, and a line shows where it lands. A
+  split moves whole, by its own row. Dragged onto the main panel, it splits the shown tab on the side where it is
   dropped, with that half highlighted.
 - **Pane header:** `×` closes the pane and ends its program. In a split, the button before it (an arrow out of
   a box) moves the terminal to a row of its own in the tree, running, in the space it came from, and unfolds
@@ -97,6 +98,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 
 - A blocked agent in a folded space is still listed, and the heading counts it.
 - `sleep 20` in a shell shows a spinner on its row, which goes away at the prompt.
+- A row dragged over another in its space shows a line, and lands there. Over another space or off the list there is no
+  line, and nothing moves. A space dragged onto any part of another space's card does the same between the cards.
 - A row dropped on the right half of the main panel becomes a split there, and its move-out button puts it back.
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.

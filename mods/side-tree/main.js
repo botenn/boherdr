@@ -24,6 +24,7 @@ export default class SheetSide extends View {
       this.spaces = new SpaceList(cx, persist);
       this.agents = new AgentList(cx, persist);
       this.agents.onPress = (source, e) => this.pressRow(source, e);
+      this.spaces.onCardMove = (space, cx) => { if (this.drag?.space !== space) this.overTab(null, cx); };
       this.scroll = ScrollHandle.new();
     }
   }
@@ -133,7 +134,7 @@ export default class SheetSide extends View {
           this.revealSpace();
           cx.notify();
         })
-        .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
+        .on_mouse_up("left", (_e, cx) => this.spaces.drop(cx))
         .children(spaceRows));
   }
 
@@ -154,10 +155,50 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  // Dragging an agent or tab row onto the main panel moves that terminal into the shown tab,
-  // split beside the focused pane on the side it was dropped.
+  // Dragging an agent or tab row inside its space's card reorders the tabs. Onto the main panel, it
+  // moves that terminal into the shown tab, split beside the focused pane on the side it was dropped.
+  // `terminal`: null for a row that can only be reordered. `inSplit`: a pane of a split, which has no
+  // place of its own in the order (its split row has).
   pressRow(source, e) {
-    this.drag = { ...source, x: e.position.x, y: e.position.y, active: false, zone: null };
+    this.drag = { ...source, x: e.position.x, y: e.position.y, active: false, zone: null, over: null };
+  }
+
+  // The tab a dragged row is over, in the same space, or null.
+  overTab(tab, cx) {
+    const d = this.drag;
+    if (!d?.active) return;
+    const over = d.inSplit || tab === d.tab ? null : tab;
+    if (d.over === over) return;
+    d.over = over;
+    cx.notify();
+  }
+
+  // The dragged tab takes the place of the one it is dropped on.
+  moveTab(d) {
+    const index = spaces().find(s => s.id === d.space)?.tabs.findIndex(tab => tab.id === d.over) ?? -1;
+    if (index !== -1) run("tab.move", { id: d.tab, index: index + 1 });
+  }
+
+  // All rows of one tab (an agent and its helpers, a split and its panes), with the line that shows
+  // where a dragged tab would land: below this one when it comes from above, else above it.
+  tabBlock(t, space, tab, rows, extra) {
+    const d = this.drag;
+    const place = id => space.tabs.findIndex(x => x.id === id);
+    const below = d?.over === tab.id && place(d.tab) < place(tab.id);
+    return v_flex().id(`tree-block-${tab.id}`).relative().flex_none()
+      .when(Boolean(d?.active) && !d.inSplit && d.tab === tab.id, el => el.opacity(0.5))
+      .on_mouse_move((_e, cx) => { if (this.drag?.space === space.id) this.overTab(tab.id, cx); })
+      .children(rows)
+      .when(d?.over === tab.id, el => el.child(div().absolute().left(extra + 4).right(4).h(2).rounded(1).bg(t.accent)
+        .when(below, line => line.bottom(0)).when(!below, line => line.top(0))));
+  }
+
+  // Off the list there is nowhere to land: take the line away.
+  leaveList(e, cx) {
+    const p = e.position, b = e.bounds;
+    if (p.x >= b.x && p.y >= b.y && p.x <= b.x + b.width && p.y <= b.y + b.height) return;
+    this.spaces.dragOver(null, cx);
+    this.overTab(null, cx);
   }
 
   // The side of the main panel under `pos` (window px) and the half it stands for, or null outside it.
@@ -197,7 +238,7 @@ export default class SheetSide extends View {
       d.active = true;
       cx.notify();
     }
-    const zone = this.dropZone(e.position);
+    const zone = d.terminal ? this.dropZone(e.position) : null;
     if ((zone?.side ?? null) === (d.zone?.side ?? null)) return;
     d.zone = zone;
     this.showDrop(zone);
@@ -275,8 +316,8 @@ export default class SheetSide extends View {
       })
       .on_mouse_down("left", e => {
         if (e.click_count === 2) run("tab.rename", { id: tab.id });
-        // A tab that is one terminal can be dragged onto the main panel.
-        else if (mine.length === 1 && lead.terminal) this.pressRow({ terminal: lead.terminal, tab: tab.id, space: space.id, label }, e);
+        // Only a tab that is one terminal can be dropped on the main panel.
+        else this.pressRow({ terminal: mine.length === 1 ? lead.terminal ?? null : null, tab: tab.id, space: space.id, label }, e);
       })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
@@ -308,7 +349,10 @@ export default class SheetSide extends View {
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: lead.pane }))
-      .on_mouse_down("left", e => { if (e.click_count === 2) run("tab.rename", { id: tab.id }); })
+      .on_mouse_down("left", e => {
+        if (e.click_count === 2) run("tab.rename", { id: tab.id });
+        else this.pressRow({ terminal: null, tab: tab.id, space: space.id, label: named ? tab.name : "Split" }, e);
+      })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: space.id } } });
@@ -339,7 +383,7 @@ export default class SheetSide extends View {
       .on_click(() => run("pane.focus", { pane: p.pane }))
       .on_mouse_down("left", e => {
         if (e.click_count === 2) run("pane.rename", { pane: p.pane });
-        else if (p.terminal) this.pressRow({ terminal: p.terminal, tab: tab.id, space: space.id, label }, e);
+        else if (p.terminal) this.pressRow({ terminal: p.terminal, tab: tab.id, space: space.id, label, inSplit: true }, e);
       })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
@@ -388,13 +432,14 @@ export default class SheetSide extends View {
         const tabs = new Set(w.tabs.map(tab => tab.id));
         const out = [];
         let selected = false;
+        let block = out; // where rows go: the tab being listed
         const add = (item, current = false, at = extra) => {
           if (!open && !current && !item.agent.pinned && !["working", "blocked", "done"].includes(item.state)) return;
           if (item.agent.focused) selected = true;
-          out.push(...item.rows(at));
+          block.push(...item.rows(at));
           order.push(item.agent.address);
         };
-        for (const tab of w.tabs) {
+        const list = tab => {
           const here = mine.filter(item => item.agent.tab === tab.id);
           const current = w.active && tab.active;
           const inTab = ps.filter(p => p.tab === tab.id);
@@ -402,22 +447,28 @@ export default class SheetSide extends View {
             // A split: a row for the tab, then every pane under it, agents and others alike.
             // It is listed whole even when its space is collapsed.
             const inner = extra + 16;
-            out.push(this.splitRow(t, w, tab, inTab, extra));
+            block.push(this.splitRow(t, w, tab, inTab, extra));
             for (const p of inTab) {
               const item = here.find(item => item.agent.pane === p.pane);
               if (item) { add(item, true, inner); continue; }
               if (p.pane === shownPane) selected = true;
-              out.push(this.paneRow(t, w, tab, p, inner, p.pane === shownPane));
+              block.push(this.paneRow(t, w, tab, p, inner, p.pane === shownPane));
             }
             here.filter(item => !inTab.some(p => p.pane === item.agent.pane)).forEach(item => add(item, true, inner));
-            continue;
+            return;
           }
           here.forEach(item => add(item, current));
           if (!here.length && (open || current || inTab.some(p => busy.has(p.terminal)))) {
             if (current) selected = true;
-            out.push(this.tabRow(t, w, tab, ps, extra));
+            block.push(this.tabRow(t, w, tab, ps, extra));
           }
+        };
+        for (const tab of w.tabs) {
+          block = [];
+          list(tab);
+          if (block.length) out.push(this.tabBlock(t, w, tab, block, extra));
         }
+        block = out;
         mine.filter(item => !tabs.has(item.agent.tab)).forEach(item => add(item));
         return { rows: out, selected };
       };
@@ -443,19 +494,24 @@ export default class SheetSide extends View {
       })
       .on_window_mouse_up("left", (_e, cx) => {
         const d = this.dragStop(cx);
-        if (d?.active && d.zone) this.dropRow(d, d.zone.side, cx);
+        if (!d?.active) return;
+        if (d.zone) this.dropRow(d, d.zone.side, cx);
+        else if (d.over) this.moveTab(d);
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .when(Boolean(dragging), el => el.child(h_flex().h(26).mx(8).px(8).gap(6).flex_none().items_center().rounded(7)
+      .when(Boolean(dragging), el => el.child(h_flex().h(30).mt(1).mx(8).px(8).gap(6).flex_none().items_center().rounded(7)
         .bg(t.accent + "26").text_size(11.5).text_color(t.foreground)
-        .child(div().flex_none().font_medium().child(dragging.zone ? `Drop: ${sides[dragging.zone.side]}` : "Drag onto the main panel"))
+        .child(div().flex_none().font_medium().child(dragging.zone ? `Drop: ${sides[dragging.zone.side]}` : dragging.over ? "Drop: move here"
+          : dragging.inSplit ? "Drag onto the main panel" : dragging.terminal ? "Drag to reorder or split" : "Drag to reorder"))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(dragging.label ?? ""))))
-      .child(this.heading(t, narrow ? "" : title).mt(1).mx(narrow ? 0 : 8)
+      // Its place is taken by the drag hint, at the same height: the rows must not shift under the pointer.
+      .when(!dragging, el => el.child(this.heading(t, narrow ? "" : title).mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
-      .child(v_flex().id("sheet-tree").flex_1().min_h(0).px(narrow ? 0 : 8)
+        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
+      .child(v_flex().id("sheet-tree").flex_1().min_h(0).px(narrow ? 0 : 8).pb(narrow ? 0 : 8)
+        .on_window_mouse_move((e, cx) => this.leaveList(e, cx))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
-        .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
+        .on_mouse_up("left", (_e, cx) => this.spaces.drop(cx))
         .children(spaceRows)
         .when(narrow, el => el.child(div().h(1).my(6).mx(8).flex_none().bg(t.border)).children(this.agents.rows(t, true))))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()

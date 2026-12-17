@@ -219,8 +219,8 @@ export class AgentList {
       .when(inTree, el => el
         .on_mouse_down("left", e => {
           if (e.click_count === 2) run(solo ? "tab.rename" : "pane.rename", target);
-          // A press may become a drag onto the main panel (the view decides).
-          else this.onPress?.({ terminal: a.address, tab: a.tab, space: a.space, label: title }, e);
+          // A press may become a drag in the list or onto the main panel (the view decides).
+          else this.onPress?.({ terminal: a.address, tab: a.tab, space: a.space, label: title, inSplit: !solo }, e);
         })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();

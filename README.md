@@ -10,7 +10,9 @@ One sidebar shows every agent and shell, and which ones need you. Your files sta
 
 Agents, shells and splits sit in one tree, grouped by space. Each agent shows whether it is working, blocked or done, and a spinner marks shells that are still running a command.
 
-## Drag to split
+## Drag to reorder or split
+
+Drag an agent, shell or whole space up or down in the sidebar. A line shows where it will land.
 
 Drop any terminal onto a side of the main panel to see it next to the others. One click in its header moves it back out, still running.
 
@@ -45,7 +47,7 @@ One layout and five mods, installed together:
 
 | Mod | What it does |
 |---|---|
-| `side-tree` | The sidebar: spaces, agents, shells and splits, and drag to split |
+| `side-tree` | The sidebar: spaces, agents, shells and splits, and drag to reorder or split |
 | `files-panel` | The file tree, file tabs, editor and previews |
 | `find-file` | The `Ctrl+P` file search |
 | `top-bar` | New terminal, Files and Changes buttons. No tab strip, because the sidebar lists the tabs |
