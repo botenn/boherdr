@@ -14,13 +14,13 @@ The sidebar groups agents and shells by space. Agents that need you stay visible
 
 Drag to reorder spaces or the terminals within a space. Drop a terminal onto one side of the main panel to split the view. Move it back out from its header without stopping it.
 
-![A dev server dragged from the sidebar into a split on the right](images/split.gif)
+![A dev server dragged to the bottom of its space, then a Pi agent dragged into a split beside Claude Code](images/split.gif)
 
 ## Check the work without leaving
 
 Press `Ctrl+P` to find a file, or hold `Ctrl` and click a path in the terminal. The Files panel lets you create, edit and delete files, read Markdown, view images, and sort CSV tables beside the terminal.
 
-![Ctrl+P file search narrowing the results as you type "water"](images/find-file.gif)
+![Ctrl+P search opens water.js, a line is added and saved, then the harvest.csv tab shows a table](images/find-file.gif)
 
 ## Install
 
