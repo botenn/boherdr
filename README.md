@@ -2,33 +2,29 @@
 
 **Run lots of agents in [Herdr](https://herdr.dev) without losing track of them.**
 
-One sidebar shows every agent and shell, and which ones need you. Your files stay open beside them.
+A layout and five mods for the Herdr desktop app. See which coding agents need you, arrange their terminals, and check their files in the same window.
 
-![Two agents split one above the other, the side tree on the left and the Files panel on the right](images/preview.png)
+![Herdr with the sidebar on the left, two stacked terminals in the middle, and files on the right](images/preview.png)
 
 ## See who needs you
 
-Agents, shells and splits sit in one tree, grouped by space. Each agent shows whether it is working, blocked or done, and a spinner marks shells that are still running a command.
-
-Open **Agent activity** at the bottom of the sidebar for one list of every agent in every space: those that need you, those working, then the latest to reply. Click one to go to it. Drag its top edge to show more or fewer.
+The sidebar groups agents and shells by space. Agents that need you stay visible even when you fold their space. Open **Agent activity** to find them across spaces and jump to one.
 
 ## Drag to reorder or split
 
-Drag an agent, shell or whole space up or down in the sidebar. A line shows where it will land.
+Drag to reorder spaces or the terminals within a space. Drop a terminal onto one side of the main panel to split the view. Move it back out from its header without stopping it.
 
-Drop any terminal onto a side of the main panel to see it next to the others. One click in its header moves it back out, still running.
-
-![The dev server row is dragged onto the right half of the main panel, and runs there in a split](images/split.gif)
+![A dev server dragged from the sidebar into a split on the right](images/split.gif)
 
 ## Check the work without leaving
 
-Press `Ctrl+P` to find a file, or `Ctrl`+ click a path that an agent printed. Read rendered Markdown, look at images and sort CSV tables. Make a quick edit and save it with `Ctrl+S`. Each space keeps its own open files, and a pinned file shows in all of them.
+Press `Ctrl+P` to find a file, or hold `Ctrl` and click a path in the terminal. The Files panel lets you create, edit and delete files, read Markdown, view images, and sort CSV tables beside the terminal.
 
-![Ctrl+P with "water" typed, and five matching files](images/find-file.png)
+![Ctrl+P file search narrowing the results as you type "water"](images/find-file.gif)
 
 ## Install
 
-Requires Herdr, `python3` and `git`. Tested with **Herdr 0.1.21 on Linux**; [`rg`](https://github.com/BurntSushi/ripgrep) is optional for faster search.
+Tested with **Herdr 0.1.21 on Linux**. Start Herdr once before installing. You'll need `git` and `python3`.
 
 ```sh
 git clone https://github.com/botenn/boherdr.git
@@ -37,25 +33,23 @@ cd boherdr
 herdr-app do layout.switch '{"name":"boherdr"}'
 ```
 
-Installs into `~/.config/herdr-app` and adds shortcuts only if their keys are free.
+The installer uses `~/.config/herdr-app` unless `HERDR_APP_HOME` is set. It leaves existing shortcuts alone.
 
-**Update:** save your open files, then run `git pull && ./install.sh --update`. Reloading drops unsaved edits; previous installed files are backed up to `~/.config/herdr-app-backup-<time>`.
+**Update:** Save your edits in the Files panel first: reloading discards unsaved changes. From the cloned repository, run `git pull && ./install.sh --update`. The installer prints the backup location.
 
-**Remove:** switch layouts (`Ctrl+Shift+L`), then remove `layouts/boherdr.json`, the `side-tree`, `top-bar`, `pane-head`, `files-panel` and `find-file` mod folders, and their shortcuts from `~/.config/herdr-app`.
+**Remove:** Switch to another layout (`Ctrl+Shift+L`). In the Herdr app folder, delete `layouts/boherdr.json` and the five folders listed below from `mods/`. Remove only boherdr's entries from `keys.json`.
 
 ## What's inside
 
-One layout and five mods, installed together:
-
-| Mod | What it does |
+| Mod | What it adds |
 |---|---|
-| `side-tree` | The sidebar: spaces, agents, shells and splits, and drag to reorder or split |
-| `files-panel` | The file tree, file tabs, editor and previews |
-| `find-file` | The `Ctrl+P` file search |
-| `top-bar` | New terminal, Files and Changes buttons. No tab strip, because the sidebar lists the tabs |
-| `pane-head` | The header of each terminal: close it, or move it out of a split |
+| `side-tree` | Sidebar and Agent activity |
+| `files-panel` | File browser, previews, and editor |
+| `find-file` | `Ctrl+P` file search |
+| `top-bar` | New terminal, Files, and Changes buttons |
+| `pane-head` | Buttons to close a terminal or move it out of a split |
 
-See [RECIPE.md](RECIPE.md) for detailed behavior and implementation, and [CHANGELOG.md](CHANGELOG.md) for updates.
+See [RECIPE.md](RECIPE.md) for detailed behavior and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 ## License
 
