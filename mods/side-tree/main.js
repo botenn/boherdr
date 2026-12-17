@@ -7,8 +7,9 @@ import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
-// The most agents the History panel lists.
-const HISTORY_LIMIT = 50;
+// The most agents the Agent activity panel lists.
+const ACTIVITY_LIMIT = 50;
+const ACTIVITY_ROW = 28;
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -29,7 +30,9 @@ export default class SheetSide extends View {
       this.agents.onPress = (source, e) => this.pressRow(source, e);
       this.spaces.onCardMove = (space, cx) => { if (this.drag?.space !== space) this.overTab(null, cx); };
       this.scroll = ScrollHandle.new();
-      this.historyOpen = localStorage.getItem("history.open") === "true";
+      this.activityOpen = localStorage.getItem("activity.open") === "true";
+      // The list's height in px before zoom, as last dragged; five rows until then.
+      this.activityHeight = Number(localStorage.getItem("activity.height")) || 5 * ACTIVITY_ROW;
     }
   }
 
@@ -406,25 +409,57 @@ export default class SheetSide extends View {
   }
 
   // Below the tree, above the footer: every agent by last activity. Folded, only its heading shows.
-  history(t) {
-    const open = this.historyOpen;
-    const rows = open ? this.agents.historyRows(t, HISTORY_LIMIT) : [];
-    // At most 40% of the column (treeHeight is in window px, zoom included), then it scrolls.
-    const most = this.treeHeight ? Math.max(84, this.treeHeight / (settings()?.zoom || 1) * 0.4) : 280;
-    return v_flex().flex_none().border_t(1).border_color(t.border)
-      .child(h_flex().id("sheet-history-toggle").h(28).mx(8).my(2).px(8).gap(6).flex_none().items_center().rounded(7)
+  activity(t) {
+    const open = this.activityOpen;
+    const rows = open ? this.agents.activityRows(t, ACTIVITY_LIMIT) : [];
+    const height = this.activityFit(this.activityHeight, rows.length);
+    return v_flex().relative().flex_none().border_t(1).border_color(this.activityDrag ? t.accent : t.border)
+      .child(h_flex().id("sheet-activity-toggle").h(28).mx(8).my(2).px(8).gap(6).flex_none().items_center().rounded(7)
         .text_size(11.5).font_medium().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .tooltip(open ? "Hide history" : "Show all agents by last activity")
+        .tooltip(open ? "Hide agent activity" : "Show all agents by last activity")
         .on_click((_e, cx) => {
-          this.historyOpen = !open;
-          localStorage.setItem("history.open", String(this.historyOpen));
+          this.activityOpen = !open;
+          localStorage.setItem("activity.open", String(this.activityOpen));
           cx.notify();
         })
-        .child(icon("clock", 13)).child("History").child(div().flex_1())
+        .child(icon("clock", 13)).child("Agent activity").child(div().flex_1())
         .child(icon(`chevron-${open ? "down" : "right"}`, 13)))
       .when(open && rows.length === 0, el => el.child(div().px(16).pb(8).text_size(12).text_color(t.dim).child("No agents yet.")))
-      .when(rows.length > 0, el => el.child(v_flex().id("sheet-history").h(Math.min(rows.length * 28 + 6, most)).flex_none()
-        .px(8).pb(6).overflow_y_scrollbar().mode("hover").children(rows)));
+      .when(rows.length > 0, el => el.child(v_flex().id("sheet-activity").h(height).mb(6).flex_none()
+        .px(8).overflow_y_scrollbar().mode("hover").children(rows))
+        // Last, so that it lies over the heading's top edge.
+        .child(div().id("sheet-activity-edge").absolute().top(0).left(0).right(0).h(6).cursor_row_resize()
+          .hover(s => s.bg(t.accent + "66"))
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            this.activityDrag = { y: e.position.y, height, rows: rows.length };
+            cx.notify();
+          })));
+  }
+
+  // At least one row, at most all of them, and always some of the tree left above
+  // (treeHeight is in window px, zoom included).
+  activityFit(px, rows) {
+    const room = this.treeHeight ? this.treeHeight / (settings()?.zoom || 1) - 160 : Infinity;
+    return Math.max(ACTIVITY_ROW, Math.min(px, rows * ACTIVITY_ROW, room));
+  }
+
+  resizeActivity(e, cx) {
+    const d = this.activityDrag;
+    if (!d) return;
+    if (e.pressed_button !== "left") { this.endActivityResize(cx); return; }
+    const height = this.activityFit(d.height + (d.y - e.position.y) / (settings()?.zoom || 1), d.rows);
+    if (height === this.activityHeight) return;
+    this.activityHeight = height;
+    d.moved = true;
+    cx.notify();
+  }
+
+  endActivityResize(cx) {
+    if (!this.activityDrag) return;
+    if (this.activityDrag.moved) localStorage.setItem("activity.height", String(this.activityHeight));
+    this.activityDrag = null;
+    cx.notify();
   }
 
   // One list: each space, then its agents and tabs. A collapsed space still lists the agents
@@ -517,8 +552,10 @@ export default class SheetSide extends View {
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
         this.dragMove(e, cx);
+        this.resizeActivity(e, cx);
       })
       .on_window_mouse_up("left", (_e, cx) => {
+        this.endActivityResize(cx);
         const d = this.dragStop(cx);
         if (!d?.active) return;
         if (d.zone) this.dropRow(d, d.zone.side, cx);
@@ -540,7 +577,7 @@ export default class SheetSide extends View {
         .on_mouse_up("left", (_e, cx) => this.spaces.drop(cx))
         .children(spaceRows)
         .when(narrow, el => el.child(div().h(1).my(6).mx(8).flex_none().bg(t.border)).children(this.agents.rows(t, true))))
-      .when(!narrow, el => el.child(this.history(t)))
+      .when(!narrow, el => el.child(this.activity(t)))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("sheet-agents-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));

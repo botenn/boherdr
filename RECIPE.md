@@ -10,9 +10,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - **Sidebar, 268 px** (44 to 480): a 46 px top strip with search, the tree, a 32 px footer with the
   machine and settings. The tree's heading reads "Spaces", plus "N need you" in red when agents are
   blocked. Each space is a bordered card: an 11 px upper-case name with a chevron, branch and tab count,
-  then its rows. Only the selected row is filled. Between the tree and the footer is History, folded at first to
+  then its rows. Only the selected row is filled. Between the tree and the footer is Agent activity, folded at first to
   one heading: every agent of every space, blocked first, then working, then by last status change, newest first. It
-  shows at most 50 and takes at most 40% of the column, then scrolls. The rail does not have it.
+  lists at most 50 and is five rows high, then scrolls; drag its top edge to resize it. The rail does not have it.
 - **Top bar, 46 px:** new-tab `+`, the Files and Changes buttons, window buttons. No tabs.
 - **Main panel:** the shown tab. Each pane has a 32 px header.
 - **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with a
@@ -99,8 +99,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 ## Done when
 
 - A blocked agent in a folded space is still listed, and the heading counts it.
-- History lists agents of folded spaces and splits too, and a click on one shows its pane. Open or folded, it stays
+- Agent activity lists agents of folded spaces and splits too, and a click on one shows its pane. Open or folded, it stays
   that way after a restart.
+- Agent activity opens five rows high. Its top edge drags up and down, and the height stays after a restart.
 - `sleep 20` in a shell shows a spinner on its row, which goes away at the prompt.
 - A row dragged over another in its space shows a line, and lands there. Over another space or off the list there is no
   line, and nothing moves. A space dragged onto any part of another space's card does the same between the cards.

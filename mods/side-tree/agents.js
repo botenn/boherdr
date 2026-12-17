@@ -316,9 +316,9 @@ export class AgentList {
     return this.prepared = { list, listed, helpers, nested, status, now };
   }
 
-  // The History panel: every agent of every space in one list. Those that need you come first, then
+  // The Agent activity panel: every agent of every space in one list. Those that need you come first, then
   // those still working, then the rest, newest change first. Call after bySpace(), whose read it uses.
-  historyRows(t, limit) {
+  activityRows(t, limit) {
     const { list, status, now } = this.prepared;
     const titles = labelsFor(list);
     const tier = state => state === "blocked" ? 2 : state === "working" ? 1 : 0;
@@ -329,7 +329,7 @@ export class AgentList {
         const { label, detail } = titles.get(a.address);
         const title = a.pane_name || detail || a.program?.name || label;
         const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-        return h_flex().id(`history-${a.address}`).h(28).px(8).gap(7).rounded(7).flex_none().items_center()
+        return h_flex().id(`activity-${a.address}`).h(28).px(8).gap(7).rounded(7).flex_none().items_center()
           .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .tooltip([title, a.space_name, machine].filter(Boolean).join(" · "))
           .on_click(() => run("pane.focus", { pane: a.pane }))
