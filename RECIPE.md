@@ -76,7 +76,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   `files-panel.recent`.
 - Programs: `gio` (for the trash), `git`, `sh`, `rg` (else `git ls-files`, else `find`), `head`, `wc`, `stat`,
   `cksum`, `ln`, `hc label`, `hc exec`.
-- Keys: `ctrl-p` (global) and `ctrl-s` (`mod:files-panel`).
+- Keys: `ctrl-p` (global), `ctrl-s` and `ctrl-f` (`mod:files-panel`).
 
 ## Watch out
 
@@ -112,6 +112,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   same name again is refused and the file is left alone. New Directory does the same with a folder.
 - Delete Directory on a folder with a file in it asks first, and Cancel leaves it. On an empty one it does not ask.
 - A CSV opens as a table, sorts numbers as numbers and leaves the file alone.
+- `Ctrl+F` in a preview, a word, `Enter` a few times: the count goes up and the highlighted hit is in view each time,
+  in a `.md` rendered and as source, in a CSV table and in a code file. `Esc` brings the editor back at the last hit.
 - Files open in one space are gone from the tab strip in another, and back on return. A pinned one is in both,
   and unpinned from the other space it is left only in the first.
 - A PNG opens as a picture, and a `.md` with `![x](that.png)` shows it.

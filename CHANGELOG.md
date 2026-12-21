@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-21
+
+- `Ctrl+F` in a file preview, or the new search button beside the tabs, opens a find bar under them. `Enter` and
+  `Shift+Enter`, or the arrows in the bar, go to the next and the previous hit, and `Esc` closes it. Hits are
+  highlighted in rendered Markdown, in CSV tables (whole cells) and in source. Letter case is ignored.
+- While the bar has hits in a file's source, the source shows as plain lines, without syntax colors and read-only.
+  The editor is back, at the last hit, when the bar closes.
+
 ## 2026-12-17
 
 - An Agent activity panel at the bottom of the sidebar lists the agents of all spaces and splits: those that need you, then

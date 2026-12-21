@@ -8,6 +8,8 @@ import { tableView, dragColumn } from "./table.js";
 import { isImage, isSvg, pictureFiles, dropOldPictures, splitMarkdown } from "./images.js";
 import { pictureView, inlinePicture } from "./picture.js";
 import { RowMenu, toTrash } from "./menu.js";
+import { linesView } from "./lines.js";
+import { MAX_HITS, lit, lineHits, chunkHits, cellHits, sections, depth } from "./find.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -132,6 +134,11 @@ export default class Files extends View {
     // `picked` is the file last clicked in the tree, which the Delete key deletes.
     this.treeFocus = cx.focus_handle(); this.picked = null;
     this.scroll = ScrollHandle.new(); this.rowPaths = []; this.crumb = null;
+    // The find bar under the preview's tabs: { input, query } while it is open. `found` has its hits
+    // (seek), `mode` is the kind of preview shown. `mdScroll` scrolls rendered Markdown to a hit,
+    // `lineScroll` and `lineSide` the source lines (lines.js).
+    this.finder = null; this.found = null; this.mode = null; this.mdScroll = ScrollHandle.new();
+    this.lineScroll = VirtualListScrollHandle.new(); this.lineSide = ScrollHandle.new();
     // Scrolling does not re-render a mod, so look at the position a few times a second.
     cx.timer.every(150, cx => { if (window()?.visible !== false && this.crumbFolder() !== this.crumb) cx.notify(); });
     this.refresh(cx);
@@ -147,8 +154,8 @@ export default class Files extends View {
       if (before) this.active.set(null, before.id);
       for (const [space, at] of Array.isArray(kept?.active) ? kept.active : []) if (tabs[at]) this.active.set(space, tabs[at].id);
     } catch {}
-    // keys.json "mod:files-panel": { "ctrl-s": "files-panel.save" }
-    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); cx.notify(); } });
+    // keys.json "mod:files-panel": { "ctrl-s": "files-panel.save", "ctrl-f": "files-panel.find" }
+    cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); else if (c === "find") this.openFind(cx); cx.notify(); } });
   }
 
   refreshIfDue(cx) {
@@ -480,7 +487,7 @@ export default class Files extends View {
         tab.saved = value;
         // The table shows everything loaded; the source view is cut at the same length as any file.
         tab.raw = tab.truncated && isTable(tab.name) ? text : null;
-        if (isTable(tab.name)) tab.rowScroll ??= VirtualListScrollHandle.new();
+        if (isTable(tab.name)) { tab.rowScroll ??= VirtualListScrollHandle.new(); tab.sideScroll ??= ScrollHandle.new(); }
         if (tab.state) { tab.state.set_value(value); return; }
         const t = theme(), ext = tab.name.includes(".") ? tab.name.split(".").pop() : "txt";
         tab.state = EditorState.new({ language: LANG[ext] ?? ext, readonly: tab.readonly, value,
@@ -526,16 +533,154 @@ export default class Files extends View {
     });
   }
 
-  markdown(t, tab, cx) {
-    const text = tab.state.value();
+  markdown(t, tab, cx, found) {
+    const text = tab.state.value(), zoom = settings()?.zoom || 1;
     this.splitPictures(tab, text, cx);
     const view = div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).text_size(13).text_color(t.foreground);
+    const room = Math.max(40, (this.width || 368) / zoom - 34);
+    const pictures = (part, i) => h_flex().flex_wrap().items_end().gap(6).py(6).children(part.pictures.map((picture, n) => inlinePicture(t, tab.assets.get(picture.path),
+      { ...picture, id: `files-md-picture-${i}-${n}`, room, open: cx => this.open(picture.path, tab.on, cx) }, cx)));
+    if (this.finder) {
+      // In pieces, with the hits painted. Each piece reports its height, for goTo. The last child is
+      // the unseen box that goTo scrolls to.
+      const { list, heights } = this.chunks(tab, text), hits = found?.mode === "markdown" ? found.hits : [], spot = found?.spot;
+      let h = 0;
+      return view.relative().track_scroll(this.mdScroll).children(list.map((chunk, i) => {
+        let piece = chunk.pictures ? pictures(chunk, i) : TextView.markdown(`files-md-${tab.id}-find-${i}`, chunk.text).selectable(true);
+        for (; h < hits.length && hits[h].chunk === i; h++) piece = piece.highlight_range(hits[h].start, hits[h].end, lit(t, h === found.at));
+        return div().id(`files-md-piece-${i}`).on_size_change(size => { heights[i] = size.height / zoom; }).child(piece);
+      })).child(div().absolute().left(0).w(1).top(spot?.top ?? 0).h(spot?.height ?? 0));
+    }
     if (!tab.parts) return view.child(TextView.markdown(`files-md-${tab.id}`, text).selectable(true));
-    const room = Math.max(40, (this.width || 368) / (settings()?.zoom || 1) - 34);
-    return view.children(tab.parts.map((part, i) => part.text
-      ? TextView.markdown(`files-md-${tab.id}-${i}`, part.text).selectable(true)
-      : h_flex().flex_wrap().items_end().gap(6).py(6).children(part.pictures.map((picture, n) => inlinePicture(t, tab.assets.get(picture.path),
-        { ...picture, id: `files-md-picture-${i}-${n}`, room, open: cx => this.open(picture.path, tab.on, cx) }, cx)))));
+    return view.children(tab.parts.map((part, i) => part.text ? TextView.markdown(`files-md-${tab.id}-${i}`, part.text).selectable(true) : pictures(part, i)));
+  }
+
+  // A Markdown tab's text in pieces that the preview can scroll to, while the find bar is open:
+  // [{ text, length } | { pictures }], and each one's drawn height once it is known.
+  chunks(tab, text = tab.state.value()) {
+    const parts = tab.parts ?? null;
+    if (tab.chunks?.source === text && tab.chunks.parts === parts) return tab.chunks;
+    return tab.chunks = { source: text, parts, heights: [], list: (parts ?? [{ text }]).flatMap(part => part.text ? sections(part.text) : [part]) };
+  }
+
+  // A tab's source as lines, for the find bar: `starts` has each line's offset in the text.
+  lines(tab) {
+    const text = tab.state.value();
+    if (tab.lines?.text === text) return tab.lines;
+    const list = text.split("\n"), starts = [];
+    let at = 0, longest = 0;
+    for (const line of list) { starts.push(at); at += line.length + 1; if (line.length > longest) longest = line.length; }
+    return tab.lines = { text, list, starts, longest };
+  }
+
+  // Ctrl+F or the bar's search button: opens the find bar, or selects its text when it is open.
+  openFind(cx) {
+    if (!this.mode || this.mode === "picture") return;
+    if (!this.finder) {
+      const input = InputState.new({ placeholder: "Find in file" }), finder = this.finder = { input, query: "" };
+      input.on("change", (_e, cx) => { finder.query = input.value(); this.seek(this.tab(), cx, { at: 0, near: true }); cx.notify(); });
+      input.on("submit", (e, cx) => this.seek(this.tab(), cx, { by: e.shift ? -1 : 1 }));
+    }
+    const { input } = this.finder;
+    input.focus();
+    input.set_selected_range({ start: 0, end: input.value().length });
+    cx.notify();
+  }
+
+  closeFind(cx) {
+    const finder = this.finder, tab = this.tab(), found = this.found, hit = found?.mode === "source" && found.tab === tab ? found.hits[found.at] : null;
+    if (!finder) return;
+    this.finder = null; this.found = null;
+    cx.spawn(async cx => {
+      await cx.sleep(1);
+      finder.input.blur(); finder.input.release();
+      if (!hit || this.tab() !== tab || !tab.state) return;
+      // The editor is back: it gets the keyboard, with the last hit selected and in view.
+      await cx.sleep(30);
+      tab.state.set_selected_range({ start: hit.start, end: hit.end });
+      tab.state.focus();
+    });
+    cx.notify();
+  }
+
+  // The hits of the find bar's text in the shown preview. They are looked for again when the text,
+  // the kind of preview or the table's order changed. `jump` also shows a hit: { at } that one
+  // ({ near } in source: the first one from the cursor on), { by } the one that many after the
+  // current one, around the ends.
+  seek(tab, cx, jump = null) {
+    const query = this.finder?.query, mode = this.mode, old = this.found;
+    if (!query || !tab?.state || !["source", "markdown", "table"].includes(mode)) return this.found = null;
+    const basis = mode === "table" ? tab.table ?? null : mode === "markdown" ? this.chunks(tab) : this.lines(tab);
+    let found = old;
+    if (!old || old.tab !== tab || old.mode !== mode || old.query !== query || old.basis !== basis || old.order !== basis?.order) {
+      // Until a table is searched, its hits from before stay.
+      const kept = old?.tab === tab && old.mode === mode ? old : null;
+      found = this.found = { tab, mode, query, basis, order: basis?.order, hits: kept?.hits ?? [], marks: kept?.marks, at: kept?.at ?? 0, spot: null, jump: kept?.jump ?? null };
+      if (mode === "markdown") found.hits = chunkHits(basis.list, query);
+      else if (mode === "source") Object.assign(found, lineHits(basis, query));
+      else if (basis) {
+        found.searching = true;
+        cx.spawn(async cx => {
+          const { hits, marks } = await cellHits(basis, query, () => cx.sleep(1));
+          if (this.found !== found) return;
+          Object.assign(found, { hits, marks, searching: false, at: Math.min(found.at, Math.max(0, hits.length - 1)) });
+          if (found.jump) this.goTo(found, found.jump);
+          cx.notify();
+        });
+      }
+      found.at = Math.min(found.at, Math.max(0, found.hits.length - 1));
+    }
+    if (jump && found.searching) found.jump = jump;
+    else if (jump) { this.goTo(found, jump); cx.notify(); }
+    return found;
+  }
+
+  // Shows a hit: selected in the editor, scrolled to in a table or in rendered Markdown.
+  goTo(found, jump) {
+    const { hits, tab, mode } = found, n = hits.length;
+    found.jump = null;
+    if (!n) return;
+    let at = "at" in jump ? Math.min(jump.at, n - 1) : (found.at + jump.by + n) % n;
+    if (jump.near && mode === "source") { const cursor = tab.state.selected_range().start; at = Math.max(0, hits.findIndex(hit => hit.start >= cursor)); }
+    const hit = hits[found.at = at];
+    if (mode === "source") {
+      // The editor's selection is where a longer text is looked for from, and where the editor is when the bar closes.
+      tab.state.set_selected_range({ start: hit.start, end: hit.end });
+      this.lineScroll.scroll_to_item(hit.line, "center");
+      this.lineSide.scroll_to_item(1); // The box that linesView draws over the hit.
+    }
+    else if (mode === "table") {
+      if (hit.index >= 0) tab.rowScroll.scroll_to_item(hit.index, "center");
+      tab.sideScroll.scroll_to_item(1); // The box that tableView draws over the hit's column.
+    } else {
+      // No call scrolls to a place inside a text. So the preview draws an unseen box about where the
+      // hit is, from the heights of the pieces and the hit's line in its own, and scrolls to that.
+      const { list, heights } = found.basis, chunk = list[hit.chunk];
+      let top = 0;
+      for (let i = 0; i < hit.chunk; i++) top += heights[i];
+      if (!(top >= 0) || !(heights[hit.chunk] >= 0)) { found.spot = null; this.mdScroll.scroll_to_item(hit.chunk); return; }
+      const zoom = settings()?.zoom || 1, columns = Math.max(20, ((this.width || 368) / zoom - 34) / 7);
+      const margin = Math.max(40, Math.min(140, this.mdScroll.viewport_size().height / 3));
+      const y = top + depth(chunk.text.slice(0, chunk.length), hit.start, columns) * heights[hit.chunk];
+      found.spot = { top: Math.max(0, y - margin), height: margin * 2 };
+      this.mdScroll.scroll_to_item(list.length);
+    }
+  }
+
+  findBar(t, found) {
+    const { input, query } = this.finder, n = found?.hits.length ?? 0, none = Boolean(query) && !n && !found?.searching;
+    const count = !query ? "" : n ? `${found.at + 1} / ${n >= MAX_HITS ? `${MAX_HITS}+` : n}` : none ? "No results" : "…";
+    const button = (id, label, tip, act) => div().id(id).w(22).h(22).flex().flex_none().items_center().justify_center().rounded(5).cursor_pointer()
+      .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => act(cx)).child(label);
+    return h_flex().id("files-find-bar").h(30).flex_none().px(8).gap(4).items_center().border_t(1).border_color(t.border).text_size(12)
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeFind(cx); } })
+      .child(h_flex().flex_1().min_w(0).h(22).px(6).gap(6).items_center().rounded(5).border_1().border_color(none ? t.blocked : t.border)
+        .child(svg("mods/workspace-chrome/search.svg").size(12).flex_none().text_color(t.dim))
+        .child(Input.new(input).flex_1().h_full().text_size(12).text_color(t.foreground)))
+      .child(div().id("files-find-count").min_w(52).flex_none().text_size(11).text_color(none ? t.blocked : t.dim).child(count))
+      .child(button("files-find-prev", "↑", "Previous (Shift+Enter)", cx => this.seek(this.tab(), cx, { by: -1 })))
+      .child(button("files-find-next", "↓", "Next (Enter)", cx => this.seek(this.tab(), cx, { by: 1 })))
+      .child(button("files-find-close", "×", "Close (Esc)", cx => this.closeFind(cx)));
   }
 
   save(tab, cx) {
@@ -580,7 +725,7 @@ export default class Files extends View {
 
   drop(tab) {
     this.tabs.splice(this.tabs.indexOf(tab), 1);
-    tab.state?.release(); tab.rowScroll?.release();
+    tab.state?.release(); tab.rowScroll?.release(); tab.sideScroll?.release();
   }
 
   tabStrip(t, tab) {
@@ -734,6 +879,9 @@ export default class Files extends View {
     // An SVG shows as a picture unless the bar's SVG toggle was turned off (remembered).
     const picture = Boolean(tab) && isImage(tab.name), svgToggle = picture && isSvg(tab.name) && Boolean(tab.state);
     const asPicture = picture && !(svgToggle && (tab.fresh || localStorage.getItem("svg") === "source"));
+    // What the find bar searches. Pictures have no text.
+    const mode = this.mode = asTable ? "table" : asPicture ? "picture" : md && rendered ? "markdown" : tab?.state ? "source" : null;
+    const finding = Boolean(this.finder) && Boolean(mode) && mode !== "picture", found = finding ? this.seek(tab, cx) : null;
     this.rowPaths = [];
     const rows = this.root ? [this.row("", this.rootName(), true, !this.folded, 0, t)] : [];
     if (this.root && !this.folded) this.rows("", 1, rows, t);
@@ -745,6 +893,8 @@ export default class Files extends View {
     const endDrag = () => { if (this.drag) { this.drag = false; localStorage.setItem("split", String(this.split)); } };
     const treeHeight = tab && this.height ? Math.round(this.split * (this.height / zoom - header)) : null;
     return v_flex().id("files").size_full()
+      // Ctrl+F while anything in the panel has the keyboard: the tree, the editor, the find bar itself.
+      .on_key_down((e, cx) => { if (e.keystroke === "ctrl-f") { cx.stop_propagation(); this.openFind(cx); cx.notify(); } })
       .on_size_change((size, cx) => { this.height = size.height; this.width = size.width; cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         if (dragColumn(this, e)) { cx.notify(); return; }
@@ -795,6 +945,10 @@ export default class Files extends View {
           .when(Boolean(tab?.dirty), el => el.child(div().id("files-save").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).tooltip("Save (Ctrl+S)")
             .on_click((_e, cx) => this.save(tab, cx)).child(tab.saving ? "Saving…" : "Save")))
+          .when(Boolean(mode) && mode !== "picture", el => el.child(div().id("files-find-toggle").p(4).flex_none().rounded(5).cursor_pointer()
+            .when(finding, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).tooltip("Find in this file (Ctrl+F)")
+            .on_click((_e, cx) => { if (this.finder) this.closeFind(cx); else this.openFind(cx); })
+            .child(svg("mods/workspace-chrome/search.svg").size(12).text_color(finding ? t.foreground : t.muted))))
           .when(md, el => el.child(div().id("files-md-toggle").px(6).h(20).flex_none().rounded(5).cursor_pointer()
             .text_size(11).items_center().flex().tooltip(rendered ? "Show Markdown source" : "Render Markdown")
             .when(rendered, el => el.bg(t.selected).text_color(t.foreground)).hover(s => s.bg(t.hover))
@@ -813,9 +967,11 @@ export default class Files extends View {
             .on_click((_e, cx) => { tab.fresh = false; localStorage.setItem("svg", asPicture ? "source" : "picture"); cx.notify(); })
             .child("SVG")))
         )
-        .child(asTable ? tableView(this, t, tab, cx)
+        .when(finding, el => el.child(this.findBar(t, found)))
+        .child(asTable ? tableView(this, t, tab, cx, found)
           : asPicture ? pictureView(t, tab.picture, cx)
-          : md && rendered ? this.markdown(t, tab, cx)
+          : md && rendered ? this.markdown(t, tab, cx, found)
+          : mode === "source" && found?.hits.length ? linesView(this, t, tab, found, font)
           : tab?.state
           ? Editor.new(tab.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
           : div().p(12).text_color(t.dim).child(tab?.error || "Loading file…"))));

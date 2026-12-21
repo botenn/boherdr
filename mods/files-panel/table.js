@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { notify, settings } from "herdr";
 import { table, sorted } from "./csv.js";
+import { lit } from "./find.js";
 
 const ROW = 26;
 
@@ -46,7 +47,8 @@ export function dragColumn(view, e) {
   return true;
 }
 
-export function tableView(view, t, tab, cx) {
+// `found` has the find bar's hits (seek in main.js): their cells are painted.
+export function tableView(view, t, tab, cx, found) {
   const data = tableOf(tab, cx);
   if (!data) return div().p(12).text_color(t.dim).child("Loading table…");
   const { rows, numbers, order, widths, sort } = data;
@@ -65,10 +67,14 @@ export function tableView(view, t, tab, cx) {
     notify({ title: "Cell copied", body: value.length > 120 ? value.slice(0, 120) + "…" : value || "(empty)", timeout: 2000 });
   };
   const zoom = settings()?.zoom || 1;
+  const marks = found?.mode === "table" ? found.marks : null, current = marks ? found.hits[found.at] : null;
+  const paint = (el, r, c) => marks?.get(r)?.includes(c) ? el.bg(lit(t, current?.row === r && current.column === c)) : el;
+  // An unseen box over the current hit's column: goTo scrolls sideways to it.
+  const left = current ? widths.slice(0, current.column).reduce((sum, w) => sum + w, 0) : 0;
   const stripe = (el, i) => el.h(ROW).items_center().border_b(1).border_color(t.border).when(i % 2 === 1, el => el.bg(t.surface));
   const header = h_flex().id("files-table-header").h(ROW).w(total).flex_none().bg(t.raised).border_b(1).border_color(t.border)
     .on_mouse_down("right", (e, cx) => { if (e.local_position) copy(0, e.local_position.x / zoom, cx); })
-    .children(widths.map((width, c) => h_flex().id(`files-table-head-${c}`).relative().w(width).h_full().flex_none().px(8).gap(4).items_center()
+    .children(widths.map((width, c) => paint(h_flex().id(`files-table-head-${c}`).relative().w(width).h_full().flex_none().px(8).gap(4).items_center(), 0, c)
       .border_r(1).border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover)).tooltip(shown(rows[0][c]) || `Column ${c + 1}`)
       .on_click((_e, cx) => {
         sortBy(data, sort?.column !== c ? { column: c, down: false } : sort.down ? null : { column: c, down: true }, cx);
@@ -83,7 +89,7 @@ export function tableView(view, t, tab, cx) {
   // The numbers come last: a sideways wheel also moves the handle, until the cells' list clamps it.
   return h_flex().id("files-table").flex_1().min_h(0).w_full().relative().pl(gutter).items_start().overflow_hidden().text_size(12).border_t(1).border_color(t.border)
     .child(div().flex_1().min_w(0).h_full().relative()
-      .child(div().id(`${id}-sideways`).size_full().overflow_x_scrollbar()
+      .child(div().id(`${id}-sideways`).size_full().relative().overflow_x_scrollbar().track_scroll(tab.sideScroll)
         .child(v_flex().w(total).h_full()
           .child(header)
           .child(div().id("files-table-cells").flex_1().min_h(0).w(total)
@@ -93,8 +99,9 @@ export function tableView(view, t, tab, cx) {
             })
             .child(v_virtual_list(id, order.length, ROW, i => String(order[i]),
               range => order.slice(range.start, range.end).map((r, i) => stripe(h_flex(), range.start + i).w(total)
-                .children(widths.map((width, c) => div().w(width).flex_none().px(8).truncate().child(shown(rows[r][c]))))))
-              .track_scroll(tab.rowScroll).size_full()))))
+                .children(widths.map((width, c) => paint(div().w(width).flex_none().px(8).truncate(), r, c).child(shown(rows[r][c]))))))
+              .track_scroll(tab.rowScroll).size_full())))
+        .child(div().absolute().top(0).h(1).left(left).w(current ? widths[current.column] : 0)))
       .child(div().absolute().top(ROW).bottom(0).left(0).right(0).child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())))
     .child(v_flex().absolute().top(0).bottom(0).left(0).w(gutter).border_r(1).border_color(t.border).text_color(t.dim)
       .child(div().h(ROW).flex_none().bg(t.raised).border_b(1).border_color(t.border))

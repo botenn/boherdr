@@ -1,4 +1,4 @@
 {
   "global": { "ctrl-p": "mod.open:find-file" },
-  "mod:files-panel": { "ctrl-s": "files-panel.save" }
+  "mod:files-panel": { "ctrl-s": "files-panel.save", "ctrl-f": "files-panel.find" }
 }
