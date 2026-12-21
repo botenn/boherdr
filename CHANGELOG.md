@@ -8,6 +8,8 @@
 - While the bar has hits in a file's source, the source shows as plain lines, without syntax colors and read-only.
   The editor is back, at the last hit, when the bar closes.
 - `Ctrl+X` in the editor with nothing selected cuts the whole line.
+- In rendered Markdown, a link to a heading of the same file (`[x](#install)`) scrolls to that heading, and a link
+  to another file opens it in a tab. Web links open in the browser as before.
 
 ## 2026-12-19
 

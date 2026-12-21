@@ -51,25 +51,57 @@ export async function cellHits(data, query, pause) {
   return { hits, marks };
 }
 
-const FENCE = /^\s*(`{3,}|~{3,})/, HEADING = /^#{1,6}\s/, DEFINITION = /^ {0,3}\[[^\[\]]+\]:\s*\S/;
+const FENCE = /^\s*(`{3,}|~{3,})/, HEADING = /^#{1,6}\s/, TITLE = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/, DEFINITION = /^ {0,3}\[[^\[\]]+\]:\s*\S/;
 
-// A Markdown text cut before headings into at most 300 pieces of 1,500 characters or more, so that
-// the preview can scroll to one: [{ text, length }]. Each is rendered on its own, so each gets the
-// link definitions after its first `length` characters, which are the ones to search.
+// A Markdown text cut before its headings into at most 300 pieces, so that the preview can scroll to
+// one: [{ text, length, heads }]. Each is rendered on its own, so each gets the link definitions
+// after its first `length` characters, which are the ones to search. `heads` has the piece's
+// headings, { offset, title }: the first is at 0, except in the first and the last piece.
 export function sections(text) {
-  const bodies = [], definitions = [];
-  let start = 0, at = 0, fence = null;
+  const starts = [0], heads = [[]], definitions = [];
+  let at = 0, fence = null;
   for (const line of text.split("\n")) {
-    const mark = FENCE.exec(line)?.[1];
+    const mark = FENCE.exec(line)?.[1], head = !fence && !mark && TITLE.exec(line);
     if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length && /^\s*[`~]+\s*$/.test(line)) fence = null; }
     else if (mark) fence = mark;
     else if (DEFINITION.test(line)) definitions.push(line);
-    else if (HEADING.test(line) && at - start >= 1500 && bodies.length < 299) { bodies.push(text.slice(start, at)); start = at; }
+    else if (head) {
+      if (HEADING.test(line) && at > starts[starts.length - 1] && starts.length < 300) { starts.push(at); heads.push([]); }
+      heads[heads.length - 1].push({ offset: at - starts[starts.length - 1], title: head[1] });
+    }
     at += line.length + 1;
   }
-  bodies.push(text.slice(start));
-  const tail = definitions.length && bodies.length > 1 ? "\n\n" + definitions.join("\n") + "\n" : "";
-  return bodies.map(body => ({ text: body + tail, length: body.length }));
+  const tail = definitions.length && starts.length > 1 ? "\n\n" + definitions.join("\n") + "\n" : "";
+  return starts.map((start, i) => {
+    const body = text.slice(start, starts[i + 1]);
+    return { text: body + tail, length: body.length, heads: heads[i] };
+  });
+}
+
+// The name that a link to a heading uses for it, made the way GitHub does: "Check the work" is
+// "check-the-work".
+const slug = title => title.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^<>]*>/g, "").toLowerCase()
+  .replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+
+// Where the links of a Markdown text can go, in the pieces that sections() made: its headings by
+// name, the second of a name with -1 after it, and HTML tags by their id or name. Names are in
+// small letters. Each is { chunk, offset }.
+export function anchors(list) {
+  const out = new Map(), seen = new Map();
+  list.forEach((piece, chunk) => {
+    for (const { offset, title } of piece.heads ?? []) {
+      const name = slug(title), count = seen.get(name) ?? 0;
+      seen.set(name, count + 1);
+      const id = count ? `${name}-${count}` : name;
+      if (!out.has(id)) out.set(id, { chunk, offset });
+    }
+  });
+  list.forEach((piece, chunk) => {
+    if (piece.text) for (const m of piece.text.slice(0, piece.length).matchAll(/<[a-z][^<>]{0,400}?\s(?:id|name)\s*=\s*["']?([^"'\s<>]+)/gi)) {
+      if (!out.has(m[1].toLowerCase())) out.set(m[1].toLowerCase(), { chunk, offset: m.index });
+    }
+  });
+  return out;
 }
 
 // About how far down its rendered text an offset is, from 0 to 1: counted in lines, a long one as

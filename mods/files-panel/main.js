@@ -9,7 +9,7 @@ import { isImage, isSvg, pictureFiles, dropOldPictures, splitMarkdown } from "./
 import { pictureView, inlinePicture } from "./picture.js";
 import { RowMenu, toTrash } from "./menu.js";
 import { linesView } from "./lines.js";
-import { MAX_HITS, lit, lineHits, chunkHits, cellHits, sections, depth } from "./find.js";
+import { MAX_HITS, lit, lineHits, chunkHits, cellHits, sections, anchors, depth } from "./find.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -539,23 +539,70 @@ export default class Files extends View {
   markdown(t, tab, cx, found) {
     const text = tab.state.value(), zoom = settings()?.zoom || 1;
     this.splitPictures(tab, text, cx);
-    const view = div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).text_size(13).text_color(t.foreground);
+    // The handle is on in both ways of drawing, so that the place is kept from one to the other.
+    const view = div().id("files-md").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.mdScroll).px(16).pb(16).text_size(13).text_color(t.foreground);
     const room = Math.max(40, (this.width || 368) / zoom - 34);
+    const words = (id, source) => TextView.markdown(id, source).selectable(true).on_link_click((url, cx) => this.follow(tab, url, cx));
     const pictures = (part, i) => h_flex().flex_wrap().items_end().gap(6).py(6).children(part.pictures.map((picture, n) => inlinePicture(t, tab.assets.get(picture.path),
       { ...picture, id: `files-md-picture-${i}-${n}`, room, open: cx => this.open(picture.path, tab.on, cx) }, cx)));
-    if (this.finder) {
-      // In pieces, with the hits painted. Each piece reports its height, for goTo. The last child is
-      // the unseen box that goTo scrolls to.
-      const { list, heights } = this.chunks(tab, text), hits = found?.mode === "markdown" ? found.hits : [], spot = found?.spot;
+    if (this.finder || tab.cut) {
+      // In pieces, with the find bar's hits painted. Each piece reports its height, for goTo and
+      // toAnchor. The last child is the unseen box that they scroll to.
+      const { list, heights } = this.chunks(tab, text), hits = found?.mode === "markdown" ? found.hits : [], spot = tab.spot;
       let h = 0;
-      return view.relative().track_scroll(this.mdScroll).children(list.map((chunk, i) => {
-        let piece = chunk.pictures ? pictures(chunk, i) : TextView.markdown(`files-md-${tab.id}-find-${i}`, chunk.text).selectable(true);
+      return view.relative().children(list.map((chunk, i) => {
+        let piece = chunk.pictures ? pictures(chunk, i) : words(`files-md-${tab.id}-find-${i}`, chunk.text);
         for (; h < hits.length && hits[h].chunk === i; h++) piece = piece.highlight_range(hits[h].start, hits[h].end, lit(t, h === found.at));
         return div().id(`files-md-piece-${i}`).on_size_change(size => { heights[i] = size.height / zoom; }).child(piece);
       })).child(div().absolute().left(0).w(1).top(spot?.top ?? 0).h(spot?.height ?? 0));
     }
-    if (!tab.parts) return view.child(TextView.markdown(`files-md-${tab.id}`, text).selectable(true));
-    return view.children(tab.parts.map((part, i) => part.text ? TextView.markdown(`files-md-${tab.id}-${i}`, part.text).selectable(true) : pictures(part, i)));
+    if (!tab.parts) return view.child(words(`files-md-${tab.id}`, text));
+    return view.children(tab.parts.map((part, i) => part.text ? words(`files-md-${tab.id}-${i}`, part.text) : pictures(part, i)));
+  }
+
+  // A link clicked in rendered Markdown. One to a place in the same file scrolls there, a web link
+  // opens in the browser, and one to another file opens that file in a tab.
+  follow(tab, url, cx) {
+    const hash = url.indexOf("#"), plain = text => { try { return decodeURIComponent(text); } catch { return text; } };
+    const file = plain((hash < 0 ? url : url.slice(0, hash)).replace(/^file:\/\//i, ""));
+    if (hash >= 0 && (!file || file.split(/[\\/]/).pop() === tab.name)) { this.toAnchor(tab, plain(url.slice(hash + 1)).toLowerCase(), cx); return; }
+    if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !/^file:/i.test(url)) {
+      const platform = window()?.platform;
+      exec(...(platform === "windows" ? ["cmd", ["/c", "start", "", url]] : [platform === "macos" ? "open" : "xdg-open", [url]])).catch(() => {});
+      return;
+    }
+    if (!file) return;
+    const folder = tab.full.slice(0, Math.max(0, tab.full.search(/[\\/][^\\/]*$/))), names = [];
+    for (const name of (absolute(file) ? file : `${folder}/${file}`).split("/")) {
+      if (name === "..") names.pop(); else if (name !== ".") names.push(name);
+    }
+    this.open(names.join("/"), tab.on, cx);
+  }
+
+  // Scrolls rendered Markdown so that a heading, or a tag with that id, is at the top. From then on
+  // the tab draws its Markdown in pieces, one for each heading, whose heights say where each is.
+  toAnchor(tab, name, cx) {
+    tab.cut = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      // The pieces are drawn after the next render; pictures can make them again.
+      for (let tries = 0; tries < 40; tries++) {
+        await cx.sleep(25);
+        if (this.tab() !== tab || !tab.state || this.mode !== "markdown") return;
+        const { list, heights, anchors: places } = this.chunks(tab), place = places.get(name);
+        if (!place) return;
+        let top = 0;
+        for (let i = 0; i < place.chunk; i++) top += heights[i];
+        if (!(top >= 0) || !(heights[place.chunk] >= 0)) continue;
+        const chunk = list[place.chunk], columns = Math.max(20, ((this.width || 368) / (settings()?.zoom || 1) - 34) / 7);
+        if (place.offset) top += depth(chunk.text.slice(0, chunk.length), place.offset, columns) * heights[place.chunk];
+        // A box as high as the preview brings its top to the preview's top.
+        tab.spot = { top, height: Math.max(1, Math.min(this.mdScroll.viewport_size().height, this.mdScroll.content_size().height - top)) };
+        this.mdScroll.scroll_to_item(list.length);
+        cx.notify();
+        return;
+      }
+    });
   }
 
   // A Markdown tab's text in pieces that the preview can scroll to, while the find bar is open:
@@ -563,7 +610,9 @@ export default class Files extends View {
   chunks(tab, text = tab.state.value()) {
     const parts = tab.parts ?? null;
     if (tab.chunks?.source === text && tab.chunks.parts === parts) return tab.chunks;
-    return tab.chunks = { source: text, parts, heights: [], list: (parts ?? [{ text }]).flatMap(part => part.text ? sections(part.text) : [part]) };
+    const list = (parts ?? [{ text }]).flatMap(part => part.text ? sections(part.text) : [part]);
+    tab.spot = null;
+    return tab.chunks = { source: text, parts, heights: [], list, anchors: anchors(list) };
   }
 
   // A tab's source as lines, for the find bar: `starts` has each line's offset in the text.
@@ -661,11 +710,11 @@ export default class Files extends View {
       const { list, heights } = found.basis, chunk = list[hit.chunk];
       let top = 0;
       for (let i = 0; i < hit.chunk; i++) top += heights[i];
-      if (!(top >= 0) || !(heights[hit.chunk] >= 0)) { found.spot = null; this.mdScroll.scroll_to_item(hit.chunk); return; }
+      if (!(top >= 0) || !(heights[hit.chunk] >= 0)) { tab.spot = null; this.mdScroll.scroll_to_item(hit.chunk); return; }
       const zoom = settings()?.zoom || 1, columns = Math.max(20, ((this.width || 368) / zoom - 34) / 7);
       const margin = Math.max(40, Math.min(140, this.mdScroll.viewport_size().height / 3));
       const y = top + depth(chunk.text.slice(0, chunk.length), hit.start, columns) * heights[hit.chunk];
-      found.spot = { top: Math.max(0, y - margin), height: margin * 2 };
+      tab.spot = { top: Math.max(0, y - margin), height: margin * 2 };
       this.mdScroll.scroll_to_item(list.length);
     }
   }

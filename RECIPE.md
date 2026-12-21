@@ -110,6 +110,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
 - `Ctrl+X` on a line with nothing selected cuts the line, and `Ctrl+Z` brings it back.
+- In a rendered `.md`, a click on `[x](#some-heading)` puts that heading at the top of the preview, a click on a
+  link to another file opens it in a tab, and a web link opens in the browser.
 - Right-click on the root row, New File, a name, `Enter`: the empty file is in the root folder and open for typing. The
   same name again is refused and the file is left alone. New Directory does the same with a folder.
 - Delete Directory on a folder with a file in it asks first, and Cancel leaves it. On an empty one it does not ask.
