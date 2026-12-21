@@ -7,6 +7,7 @@
   highlighted in rendered Markdown, in CSV tables (whole cells) and in source. Letter case is ignored.
 - While the bar has hits in a file's source, the source shows as plain lines, without syntax colors and read-only.
   The editor is back, at the last hit, when the bar closes.
+- `Ctrl+X` in the editor with nothing selected cuts the whole line.
 
 ## 2026-12-17
 

@@ -108,6 +108,7 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A row dropped on the right half of the main panel becomes a split there, and its move-out button puts it back.
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
+- `Ctrl+X` on a line with nothing selected cuts the line, and `Ctrl+Z` brings it back.
 - Right-click on the root row, New File, a name, `Enter`: the empty file is in the root folder and open for typing. The
   same name again is refused and the file is left alone. New Directory does the same with a folder.
 - Delete Directory on a folder with a file in it asks first, and Cancel leaves it. On an empty one it does not ask.

@@ -156,6 +156,9 @@ export default class Files extends View {
     } catch {}
     // keys.json "mod:files-panel": { "ctrl-s": "files-panel.save", "ctrl-f": "files-panel.find" }
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); if (c === "save") this.save(this.tab(), cx); else if (c === "find") this.openFind(cx); cx.notify(); } });
+    // Ctrl+X in the editor (cutLine). The editor takes the key for its own cut before keys.json and
+    // key handlers see it, so it is bound as an action in the editor's own key context.
+    cx.bind_keys([{ keystroke: "ctrl-x", action: "files-cut", context: "FilesEditor > Input" }]);
   }
 
   refreshIfDue(cx) {
@@ -699,6 +702,21 @@ export default class Files extends View {
     });
   }
 
+  // Ctrl+X in the editor: cuts the selection, or the cursor's line when nothing is selected, as one
+  // undo step.
+  cutLine(cx) {
+    const tab = this.tab(), state = tab?.state;
+    if (!state || tab.readonly || this.mode !== "source") return;
+    const { start, end } = state.selected_range(), text = state.value();
+    if (start !== end) { cx.write_to_clipboard(text.slice(start, end)); state.replace(""); return; }
+    if (!text) return;
+    const from = text.lastIndexOf("\n", start - 1) + 1, next = text.indexOf("\n", start), to = next < 0 ? text.length : next + 1;
+    cx.write_to_clipboard(next < 0 ? text.slice(from) + "\n" : text.slice(from, to));
+    // The last line goes with the line break before it.
+    state.set_selected_range({ start: next < 0 && from > 0 ? from - 1 : from, end: to });
+    state.replace("");
+  }
+
   // Closing a tab with unsaved edits takes a second click.
   close(tab, cx) {
     if (tab.dirty && !tab.confirm) { tab.confirm = true; cx.notify(); return; }
@@ -894,7 +912,9 @@ export default class Files extends View {
     const treeHeight = tab && this.height ? Math.round(this.split * (this.height / zoom - header)) : null;
     return v_flex().id("files").size_full()
       // Ctrl+F while anything in the panel has the keyboard: the tree, the editor, the find bar itself.
-      .on_key_down((e, cx) => { if (e.keystroke === "ctrl-f") { cx.stop_propagation(); this.openFind(cx); cx.notify(); } })
+      .on_key_down((e, cx) => {
+        if (e.keystroke === "ctrl-f") { cx.stop_propagation(); this.openFind(cx); cx.notify(); }
+      })
       .on_size_change((size, cx) => { this.height = size.height; this.width = size.width; cx.notify(); })
       .on_window_mouse_move((e, cx) => {
         if (dragColumn(this, e)) { cx.notify(); return; }
@@ -973,7 +993,8 @@ export default class Files extends View {
           : md && rendered ? this.markdown(t, tab, cx, found)
           : mode === "source" && found?.hits.length ? linesView(this, t, tab, found, font)
           : tab?.state
-          ? Editor.new(tab.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+          ? v_flex().flex_1().min_h(0).key_context("FilesEditor").on_action("files-cut", (_e, cx) => this.cutLine(cx))
+            .child(Editor.new(tab.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0))
           : div().p(12).text_color(t.dim).child(tab?.error || "Loading file…"))));
   }
 }
