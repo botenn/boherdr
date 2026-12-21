@@ -9,6 +9,11 @@
   The editor is back, at the last hit, when the bar closes.
 - `Ctrl+X` in the editor with nothing selected cuts the whole line.
 
+## 2026-12-19
+
+- The Changes button in the top bar shows how many files are changed, in the folder the Changes panel lists. With no
+  changes there is no number.
+
 ## 2026-12-17
 
 - An Agent activity panel at the bottom of the sidebar lists the agents of all spaces and splits: those that need you, then

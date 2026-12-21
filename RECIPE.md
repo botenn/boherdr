@@ -13,7 +13,8 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
   then its rows. Only the selected row is filled. Between the tree and the footer is Agent activity, folded at first to
   one heading: every agent of every space, blocked first, then working, then by last status change, newest first. It
   lists at most 50 and is five rows high, then scrolls; drag its top edge to resize it. The rail does not have it.
-- **Top bar, 46 px:** new-tab `+`, the Files and Changes buttons, window buttons. No tabs.
+- **Top bar, 46 px:** new-tab `+`, the Files and Changes buttons, window buttons. No tabs. The Changes
+  button shows the number of changed files, and no number when there are none.
 - **Main panel:** the shown tab. Each pane has a 32 px header.
 - **Right panel, 368 px** (280 to 1600), hidden at first: Files or Changes. Files is a header with a
   search icon, a 22 px folder line (empty while the root row is in view), a tree with 28 px rows that starts with
