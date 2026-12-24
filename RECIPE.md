@@ -109,6 +109,9 @@ terminal in the middle, and a Files panel on the right that finds, previews and 
 - A row dropped on the right half of the main panel becomes a split there, and its move-out button puts it back.
 - A pane's `×` ends its terminal: `hc ls` no longer lists it.
 - A file edited in a tab and saved with `Ctrl+S` has changed on disk.
+- `touch x` in a terminal puts `x` in the tree within a second, and `rm x` takes it out.
+- `echo more >> file` on the shown file shows `more` in the preview within a second. With unsaved edits in the
+  tab, the edits stay and a bar says that the file changed on disk. Reload shows the file's text without them.
 - `Ctrl+X` on a line with nothing selected cuts the line, and `Ctrl+Z` brings it back.
 - In a rendered `.md`, a click on `[x](#some-heading)` puts that heading at the top of the preview, a click on a
   link to another file opens it in a tab, and a web link opens in the browser.

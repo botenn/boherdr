@@ -142,7 +142,7 @@ export default class Files extends View {
     // Scrolling does not re-render a mod, so look at the position a few times a second.
     cx.timer.every(150, cx => { if (window()?.visible !== false && this.crumbFolder() !== this.crumb) cx.notify(); });
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => { this.refreshIfDue(cx); this.syncIfDue(cx); });
     if (checking()) return;
     dropOldPictures();
     try {
@@ -170,6 +170,38 @@ export default class Files extends View {
     if (!active || this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
+    // No watch (another machine, or too many folders for one): list every few seconds.
+    else if (context.cwd && !context.watch && now >= (context.listAt ?? 0)) this.relist([context.cwd], context, cx);
+  }
+
+  // Lists the folders that a watch batch names, right away. refresh() follows with the Git marks,
+  // and can wait for a slow scan.
+  relist(paths, context, cx) {
+    if (window()?.visible === false) return; // refreshIfDue catches up.
+    const root = context.cwd, base = under(root, ""), shown = new Set(["", ...this.folders]), due = context.due ??= new Set();
+    for (const full of paths) {
+      // The root, or a path in another form than the root's: everything.
+      if (!full.startsWith(base)) { for (const path of shown) due.add(path); break; }
+      const path = full.slice(base.length), parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+      for (const folder of [parent, path]) if (shown.has(folder)) due.add(folder);
+    }
+    if (context.listing || !due.size) return;
+    context.listing = true;
+    cx.spawn(async cx => {
+      const began = Date.now();
+      try {
+        while (due.size && this.current(context)) {
+          const [path] = due;
+          due.delete(path);
+          try { await this.loadFolder(path, context); }
+          catch { if (path) { this.folders.delete(path); this.entries.delete(path); } }
+        }
+      } finally {
+        context.listing = false;
+        context.listAt = Date.now() + Math.max(3000, 20 * (Date.now() - began));
+        cx.notify();
+      }
+    });
   }
 
   watch(root, context, cx) {
@@ -184,6 +216,8 @@ export default class Files extends View {
           const paths = await watch.pending;
           if (paths.length && context.watch === watch && this.current(context)) {
             context.dirtyAt = Date.now() + 1;
+            this.relist(paths, context, cx);
+            this.syncSoon(cx);
             this.refreshIfDue(cx);
           }
         }
@@ -252,6 +286,7 @@ export default class Files extends View {
             this.folders.delete(path); this.entries.delete(path); // An open folder that was deleted.
           }
         }
+        cx.notify(); // The Git marks follow.
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
         if (!this.current(context)) return;
         const marks = {};
@@ -463,9 +498,11 @@ export default class Files extends View {
     cx.notify();
   }
 
-  load(tab, cx) {
+  // `quiet` is a look for changes on disk (syncIfDue, syncSoon): what shows stays until the text differs.
+  load(tab, cx, quiet = false) {
     tab.loading = true;
-    tab.split = null; // Look at the pictures in Markdown again too.
+    if (!quiet) tab.split = null; // Look at the pictures in Markdown again too.
+    const began = Date.now();
     cx.spawn(async cx => {
       try {
         if (isImage(tab.name)) {
@@ -476,33 +513,90 @@ export default class Files extends View {
           if (!isSvg(tab.name)) return; // An SVG is also text that can be edited.
         }
         const { text, partial = false } = await fileText(tab);
-        if (!this.tabs.includes(tab) || tab.dirty) return;
+        if (!this.tabs.includes(tab)) return;
+        const truncated = text !== null && text.length > 400000;
+        const value = truncated ? text.slice(0, 400000) + "\n… (file truncated)" : text;
+        const same = Boolean(tab.state) && value === tab.saved && (tab.raw ?? text) === text;
+        // Unsaved edits stay as they are, and the preview says that the file changed (staleBar).
+        if (tab.dirty) { if (!tab.saving) tab.stale = same ? null : text === null ? "gone" : "changed"; return; }
+        tab.stale = null;
         tab.error = null;
         if (text === null) tab.error = "This file is no longer available";
         else if (text.includes("\0")) tab.error = "Binary file · no text preview";
         if (tab.error) { tab.state?.release(); tab.state = null; return; }
         tab.partial = partial;
-        if (tab.state && text === (tab.raw ?? tab.saved)) return;
+        if (same) return;
         // Only whole local files can be written back.
-        tab.truncated = text.length > 400000;
+        tab.truncated = truncated;
         tab.readonly = Boolean(tab.on) || tab.truncated;
-        const value = tab.truncated ? text.slice(0, 400000) + "\n… (file truncated)" : text;
         tab.saved = value;
         // The table shows everything loaded; the source view is cut at the same length as any file.
         tab.raw = tab.truncated && isTable(tab.name) ? text : null;
         if (isTable(tab.name)) { tab.rowScroll ??= VirtualListScrollHandle.new(); tab.sideScroll ??= ScrollHandle.new(); }
-        if (tab.state) { tab.state.set_value(value); return; }
+        if (tab.state) {
+          // The cursor stays at its place, as far as the new text goes.
+          const { start, end } = tab.state.selected_range();
+          tab.state.set_value(value);
+          tab.state.set_selected_range({ start: Math.min(start, value.length), end: Math.min(end, value.length) });
+          return;
+        }
         const t = theme(), ext = tab.name.includes(".") ? tab.name.split(".").pop() : "txt";
         tab.state = EditorState.new({ language: LANG[ext] ?? ext, readonly: tab.readonly, value,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         if (tab.fresh && this.tab() === tab) tab.state.focus();
         tab.state.on("change", (_e, cx) => {
           const dirty = !tab.readonly && tab.state.value() !== tab.saved;
-          if (dirty !== tab.dirty) { tab.dirty = dirty; tab.confirm = false; cx.notify(); }
+          if (dirty !== tab.dirty) { tab.dirty = dirty; tab.confirm = false; if (!dirty) tab.syncAt = 0; cx.notify(); }
         });
       } catch { if (!tab.state) tab.error = "Cannot preview this file (binary, too large, or unreadable)"; }
-      finally { tab.loading = false; cx.notify(); }
+      finally {
+        tab.loading = false;
+        // A slow read (a large table, another machine) is repeated less often.
+        tab.syncAt = Date.now() + Math.max(2000, 20 * (Date.now() - began));
+        if (tab.again && this.tabs.includes(tab)) { tab.again = false; this.load(tab, cx, true); }
+        cx.notify();
+      }
     });
+  }
+
+  // Reads the shown file again every few seconds. No watch tells of a file in a Git-ignored folder,
+  // outside the shown folder or on another machine.
+  syncIfDue(cx) {
+    const tab = this.tab();
+    if (!tab || tab.loading || tab.saving || window()?.visible === false || Date.now() < (tab.syncAt ?? 0)) return;
+    if (tab.on && isImage(tab.name)) return; // Each look would copy the picture here.
+    this.load(tab, cx, true);
+  }
+
+  // After a watch batch, which may be about the shown file. The pause is for a writer that empties
+  // the file before it writes.
+  syncSoon(cx) {
+    cx.spawn(async cx => {
+      await cx.sleep(80);
+      const tab = this.tab();
+      if (!tab || tab.on) return;
+      if (tab.loading) tab.again = true;
+      else this.load(tab, cx, true);
+    });
+  }
+
+  // The button on the notice of a change on disk: drops the unsaved edits for the file as it is now.
+  reload(tab, cx) {
+    if (!tab.state) return;
+    tab.state.set_value(tab.saved);
+    tab.dirty = false; tab.confirm = false; tab.stale = null;
+    // A look that is under way shows the new text itself, now that the edits are gone.
+    if (!tab.loading) this.load(tab, cx);
+    cx.notify();
+  }
+
+  staleBar(t, tab) {
+    return h_flex().id("files-stale").min_h(28).flex_none().px(10).py(4).gap(8).items_center().text_size(12).bg(t.selected).text_color(t.foreground)
+      .child(div().size(6).flex_none().rounded_full().bg(t.blocked))
+      .child(div().min_w(0).child(tab.stale === "gone" ? "This file was deleted or moved. Your edits are not saved." : "This file changed on disk. Your edits are not saved."))
+      .when(tab.stale !== "gone", el => el.child(div().id("files-stale-reload").px(8).h(20).flex_none().rounded(5).cursor_pointer().text_size(11).items_center().flex()
+        .border_1().border_color(t.border).hover(s => s.bg(t.hover)).tooltip("Show the file as it is on disk, without your edits")
+        .on_click((_e, cx) => this.reload(tab, cx)).child("Reload")));
   }
 
   // The pictures at these paths, ready to draw. One that did not change keeps its known size.
@@ -745,6 +839,7 @@ export default class Files extends View {
         await writeTextFile(tab.full, value, tab.saved);
         tab.saved = value;
         tab.dirty = tab.state.value() !== value;
+        tab.stale = null;
       } catch (e) {
         notify({ title: `${tab.name} was not saved`, body: /stale|match|changed/i.test(String(e)) ? "The file changed on disk after it was opened. Copy your edits, close the tab and open the file again." : String(e), level: "error" });
       } finally { tab.saving = false; cx.notify(); }
@@ -1036,6 +1131,7 @@ export default class Files extends View {
             .on_click((_e, cx) => { tab.fresh = false; localStorage.setItem("svg", asPicture ? "source" : "picture"); cx.notify(); })
             .child("SVG")))
         )
+        .when(Boolean(tab?.stale && tab.dirty && tab.state), el => el.child(this.staleBar(t, tab)))
         .when(finding, el => el.child(this.findBar(t, found)))
         .child(asTable ? tableView(this, t, tab, cx, found)
           : asPicture ? pictureView(t, tab.picture, cx)

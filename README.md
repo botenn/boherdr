@@ -18,7 +18,7 @@ Drag to reorder spaces or the terminals within a space. Drop a terminal onto one
 
 ## Check the work without leaving
 
-Press `Ctrl+P` to find a file, or hold `Ctrl` and click a path in the terminal. The Files panel lets you create, edit and delete files, read Markdown, view images, and sort CSV tables beside the terminal. `Ctrl+F` finds text in the open file.
+Press `Ctrl+P` to find a file, or hold `Ctrl` and click a path in the terminal. The Files panel lets you create, edit and delete files, read Markdown, view images, and sort CSV tables beside the terminal. `Ctrl+F` finds text in the open file. The tree and the open file follow changes on disk, so you see what an agent writes as it writes it.
 
 ![Ctrl+P search opens water.js, a line is added and saved, then the harvest.csv tab shows a table](images/find-file.gif)
 

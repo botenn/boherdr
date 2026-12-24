@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-24
+
+- The file tree lists a new, renamed or deleted file or folder as soon as the change is seen, before the Git marks.
+  A folder that cannot be watched (on another machine, or with too many folders) is listed every 3 seconds.
+- A file shown in the preview follows its changes on disk: at once in the shown folder, within 2 seconds elsewhere.
+  With unsaved edits the text stays, and a bar above it says that the file changed on disk. Its Reload button drops
+  the edits and shows the file as it is now.
+
 ## 2026-12-21
 
 - `Ctrl+F` in a file preview, or the new search button beside the tabs, opens a find bar under them. `Enter` and
